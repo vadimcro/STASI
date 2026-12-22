@@ -1,0 +1,91 @@
+name: Verify and package STASI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Test schedule, persistence and local dashboard
+        run: python -B -m unittest discover -s tests -v
+      - name: Test dashboard JavaScript
+        run: |
+          node --check screentime/assets/panel.js
+          node --check screentime/assets/parent.js
+          node --test tests/dashboard.test.cjs
+      - name: Check installer syntax and native filter creation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($script in Get-ChildItem installer/*.ps1) {
+              $tokens = $null
+              $errors = $null
+              $null = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
+              if ($errors) { throw ($errors | Out-String) }
+          }
+          python -B -m screentime.service probe
+          if ($LASTEXITCODE -ne 0) { throw "Native filter creation failed" }
+
+  package:
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Build the DirectComposition renderer
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          where cl.exe >nul || exit /b 1
+          if not exist dist mkdir dist
+          cl.exe /nologo /std:c++17 /W4 /WX /O2 /MT /EHsc /LD native\composition_overlay.cpp /Fo:dist\composition_overlay.obj /link /OUT:dist\ScreenTimeComposition.dll d3d11.lib dcomp.lib d2d1.lib dwrite.lib dxgi.lib uuid.lib
+      - name: Build Windows x64 release
+        id: release
+        shell: pwsh
+        run: |
+          $version = python -B -c "from screentime import VERSION; print(VERSION)"
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid STASI version" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "Version and tag differ" }
+          $name = "STASI-v$version-win-x64"
+          python -B scripts/package.py "dist/$name.zip" --composition dist/ScreenTimeComposition.dll
+          if ($LASTEXITCODE -ne 0) { throw "Packaging failed" }
+          $digest = (Get-FileHash -Algorithm SHA256 "dist/$name.zip").Hash.ToLowerInvariant()
+          "$digest  $name.zip" | Set-Content -Encoding ascii "dist/$name.zip.sha256"
+          "name=$name" >> $env:GITHUB_OUTPUT
+      - name: Check bundled runtime
+        shell: pwsh
+        run: |
+          Expand-Archive "dist/${{ steps.release.outputs.name }}.zip" -DestinationPath package-check
+          Push-Location package-check/STASI
+          try {
+              & ./runtime/python.exe -I -B -m screentime.service --help
+              if ($LASTEXITCODE -ne 0) { throw "Portable runtime smoke check failed" }
+              & ./runtime/python.exe -B -c "from pathlib import Path; from screentime.release import verify_bundle; verify_bundle(Path.cwd()); import screentime.windows, screentime.lan_dashboard, screentime.staging_panel, screentime.staging_service_windows, screentime.session_agent, screentime.protection_check_windows; from screentime.dashboard_tls import issue_identity; issue_identity('192.168.1.50')"
+              if ($LASTEXITCODE -ne 0) { throw "Portable Win32 bindings failed to load" }
+              & ./runtime/python.exe -B -c "from ctypes import WinDLL; dll = WinDLL(r'.\screentime\ScreenTimeComposition.dll'); dll.ScreenTimeCompositionCreate; dll.ScreenTimeCompositionDrawStatus; dll.ScreenTimeCompositionClose"
+              if ($LASTEXITCODE -ne 0) { throw "Portable DirectComposition renderer failed to load" }
+          } finally {
+              Pop-Location
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.release.outputs.name }}
+          path: |
+            dist/STASI-*.zip
+            dist/STASI-*.zip.sha256
+          if-no-files-found: error

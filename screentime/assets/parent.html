@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{APP_NAME}}</title>
+  <link rel="stylesheet" href="/parent.css">
+  <script src="/parent.js" defer></script>
+</head>
+<body class="opening signed-out">
+  <div id="splash" class="splash" aria-hidden="true"><img src="/logo.png" alt="" width="220" height="330"></div>
+  <header class="masthead">
+    <div><p class="name">{{APP_NAME}}</p><h1 id="title">Parent dashboard</h1></div>
+    <button id="logout" title="End this browser’s parent session." class="signout" type="button" hidden>Sign out</button>
+  </header>
+  <main>
+    <form id="login" class="surface login">
+      <h2>Sign in</h2>
+      <label for="login-password">Parent password</label>
+      <div class="password-entry"><input id="login-password" type="password" autocomplete="current-password" required><button class="eye" data-reveal="login-password" type="button" aria-label="Show password for three seconds"></button></div>
+      <button type="submit">Sign in</button>
+      <p id="login-message" role="status"></p>
+    </form>
+    <div id="dashboard" hidden>
+      <section class="overview" aria-label="Current status">
+       <div class="summary">
+        <div><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8.75"/><path d="M9 1.5h6M12 9v5h4"/></svg><div><p class="label">Active time left</p><output id="remaining">—</output><p id="used">—</p></div></div>
+        <div><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5"/><ellipse cx="12" cy="12" rx="4.5" ry="10.5"/><path d="M1.5 12h21"/></svg><div><p class="label">Internet</p><p class="value" id="network">—</p><p id="activity">—</p></div></div>
+        <div><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="18" rx="2.5"/><path d="M6 1.5v5m12-5v5M2 10h20"/></svg><div><p class="label">Local date</p><p class="value" id="local-date">—</p><p id="time-zone">—</p></div></div>
+       </div>
+       <div id="status-strip" role="status" aria-atomic="true" hidden>
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path id="status-symbol"/></svg>
+         <div><strong id="status-label"></strong><p id="status"></p></div>
+       </div>
+      </section>
+      <section class="surface controls-panel">
+        <img class="control-logo" src="/logo.png" alt="" width="86" height="129">
+        <h2>Parent controls</h2>
+        <div class="controls-content">
+          <div class="control-group">
+            <label for="adjust">Adjust today’s active minutes</label>
+            <div class="actions">
+              <input id="adjust" class="minutes-input" type="text" inputmode="numeric" required pattern="[0-9]{1,4}" value="15" aria-label="Active minutes to adjust">
+              <button id="add" title="Add the entered number of active minutes to today’s allowance." class="lighter" type="button">Add</button><button id="subtract" title="Remove the entered number of active minutes from today’s allowance." type="button" class="quiet">Subtract</button>
+            </div>
+          </div>
+          <div class="actions restore-group">
+            <label class="duration-label">Restore Access for <input id="restore" class="minutes-input" type="text" inputmode="numeric" required pattern="[0-9]{1,3}" value="15" aria-label="Minutes of temporary access"> minutes</label>
+            <button id="restore-button" title="Allow temporary access. Previous restrictions return when it ends." class="lighter" type="button">Restore Access</button>
+          </div>
+          <div class="actions switches">
+            <button id="pause" title="Lift restrictions and pause metering until local midnight." class="quiet" type="button">Lift Restrictions</button>
+            <button id="resume" title="End temporary overrides and apply today’s saved schedule." class="quiet" type="button">Resume as Scheduled</button>
+            <button id="stop" data-save-seconds="{{KILL_SWITCH_WARNING}}" title="Cut Internet access immediately, then give the child {{KILL_SWITCH_WARNING}} seconds to save." class="danger" type="button">Kill Switch</button>
+          </div>
+          <p id="action-message" role="status"></p>
+        </div>
+      </section>
+      <details class="surface accordion">
+        <summary><h2>Weekly schedule</h2><span class="chevron" aria-hidden="true"></span></summary>
+        <form id="schedule">
+        <label for="zone">Time zone</label>
+        <select id="zone" required></select>
+        <div id="days"></div>
+        <div class="form-end"><button class="lighter" type="submit" title="Apply the weekly hours, allowances, and expiry actions.">Save weekly schedule</button></div>
+        </form>
+      </details>
+      <details id="usage-statistics" class="surface accordion report-panel">
+        <summary><h2>Usage statistics</h2><span class="chevron" aria-hidden="true"></span></summary>
+        <div class="section-heading stats-toolbar">
+          <p id="stats-range"></p>
+          <label for="stats-days">Period <select id="stats-days"><option value="3">3 days</option><option value="7" selected>1 week</option><option value="14">2 weeks</option><option value="30">1 month</option></select></label>
+        </div>
+        <div class="stats-feedback">
+          <p id="stats-message" role="status"></p>
+          <button id="retry-stats" title="Try loading usage statistics again." type="button" class="quiet" hidden>Retry</button>
+        </div>
+        <p id="stats-updated" class="report-muted"></p>
+        <div id="stats-report" hidden>
+          <dl class="report-summary">
+            <div><dt>Active time</dt><dd id="stats-active"></dd><dd class="report-muted" id="stats-periods"></dd></div>
+            <div><dt>Most-used app</dt><dd id="stats-top-app"></dd><dd class="report-muted" id="stats-top-time"></dd></div>
+            <div><dt>Away from PC</dt><dd id="stats-afk"></dd><dd class="report-muted" id="stats-idle-count"></dd></div>
+            <div><dt>Parent changes</dt><dd id="stats-minutes"></dd><dd class="report-muted" id="stats-actions"></dd></div>
+          </dl>
+          <div class="report-grid">
+            <section class="report-card" aria-labelledby="daily-title">
+              <h3 id="daily-title">Daily activity</h3>
+              <p class="chart-scale" id="stats-scale"></p>
+              <div class="weekdays" id="stats-weekdays" aria-hidden="true"></div>
+              <ul class="daily-calendar" id="stats-chart" aria-label="Activity by date"></ul>
+              <p class="report-muted" id="stats-day-detail" role="status"></p>
+            </section>
+            <section class="report-card" aria-labelledby="app-title">
+              <h3 id="app-title">Time by app</h3>
+              <ul class="app-bars" id="stats-apps"></ul>
+            </section>
+          </div>
+          <details class="report-detail"><summary>Activity details</summary><div id="stats-chunks"></div></details>
+          <details class="report-detail"><summary>Idle periods</summary><div id="stats-afk-events"></div></details>
+        </div>
+      </details>
+      <details id="event-log" class="surface accordion">
+        <summary><h2>Event log</h2><span class="chevron" aria-hidden="true"></span></summary>
+        <div class="actions form-end"><button id="load-events" title="Load the most recent service events and Admin errors." type="button" class="quiet">Refresh events</button><button id="export-events" title="Save the retained event log as a searchable text file." type="button" class="lighter">Download log</button></div>
+        <p id="events-message" role="status"></p>
+        <pre id="events" hidden></pre>
+      </details>
+      <section class="surface"><div class="section-heading"><h2>Dashboard access</h2><button id="open-password" title="Change the password used to sign in to this dashboard." class="quiet" type="button">Change password</button></div></section>
+    </div>
+  </main>
+  <dialog id="confirm">
+    <form id="confirm-form">
+      <h2 id="confirm-title">Confirm change</h2>
+      <p id="confirm-description"></p>
+      <div class="actions"><button type="submit">Confirm</button><button class="quiet" id="cancel" type="button">Cancel</button></div>
+      <p id="confirm-message" role="status"></p>
+    </form>
+  </dialog>
+  <dialog id="password-dialog">
+    <form id="password-form">
+      <h2>Change password</h2>
+      <label for="current-password">Current password</label>
+      <div class="password-entry"><input id="current-password" type="password" autocomplete="current-password" required><button class="eye" type="button" data-reveal="current-password" aria-label="Show current password for three seconds"></button></div>
+      <label for="new-password">New password</label>
+      <div class="password-entry"><input id="new-password" type="password" autocomplete="new-password" minlength="14" required><button class="eye" type="button" data-reveal="new-password" aria-label="Show new password for three seconds"></button></div>
+      <div class="actions"><button type="submit">Change password</button><button class="quiet" id="cancel-password" type="button">Cancel</button></div>
+      <p id="password-message" role="status"></p>
+    </form>
+  </dialog>
+</body>
+</html>

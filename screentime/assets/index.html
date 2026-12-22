@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="panel-token" content="__PANEL_TOKEN__">
+  <title>Screen time</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div><h1>Screen time</h1><p>Observe-only trial · v0.2.2</p></div>
+      <button id="preview" type="button">Preview warning</button>
+    </header>
+
+    <div class="overview">
+      <section class="card balance" aria-labelledby="balance-label">
+        <h2 id="balance-label">Active time left today</h2>
+        <p id="remaining" class="time">—</p>
+        <progress id="budget" max="1" value="0" aria-label="Active time remaining"></progress>
+        <p id="used" class="muted">Waiting for the monitor…</p>
+      </section>
+      <section class="card activity" aria-labelledby="activity-label">
+        <h2 id="activity-label">Current activity</h2>
+        <p id="activity" class="activity-title">Connecting…</p>
+        <dl>
+          <div><dt>Foreground app</dt><dd id="foreground">—</dd></div>
+          <div><dt>Keyboard</dt><dd id="keyboard">—</dd></div>
+          <div><dt>Mouse</dt><dd id="mouse">—</dd></div>
+          <div><dt>GPU</dt><dd id="gpu">—</dd></div>
+        </dl>
+      </section>
+    </div>
+
+    <section class="card schedule" aria-labelledby="schedule-label">
+      <div class="schedule-head"><h2 id="schedule-label">Weekly schedule</h2><span id="zone" class="muted">PC local time</span></div>
+      <div id="days" class="days" role="group" aria-label="Day of week"></div>
+      <form id="schedule">
+        <div class="fields">
+          <label>Allowed from <input id="start" type="time" required></label>
+          <label>Allowed until <input id="end" type="time" required>
+            <span class="check"><input id="midnight" type="checkbox"> Until midnight</span>
+          </label>
+          <label>Active minutes <input id="allowance" type="number" min="0" max="1440" required></label>
+          <label>At allowance expiry
+            <select id="mode">
+              <option value="network_only">Block app network access</option>
+              <option value="network_then_sign_out">Block app network, then sign out</option>
+              <option value="sign_out">Sign out immediately</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-footer">
+          <button class="primary" id="save" type="submit" disabled>Save schedule</button>
+          <p id="feedback" role="status"></p>
+        </div>
+      </form>
+    </section>
+    <p class="muted footer" id="health" role="status">The trial tracks activity and shows warnings only.</p>
+  </main>
+</body>
+</html>

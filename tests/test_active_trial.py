@@ -1,0 +1,710 @@
+# Project: STASI
+# Date: 2026-12-22
+# Author: Vadim K.Riez
+
+from datetime import datetime, timedelta
+from concurrent.futures import Future
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from types import SimpleNamespace
+import json
+import unittest
+from unittest.mock import Mock, patch
+
+from screentime import service
+from screentime.enforcement import KILL_SWITCH_WARNING, OFFLINE_BEFORE_SIGN_OUT, SIGN_OUT_WARNING
+from screentime.event_log import EventLog, clear_events, combined_events, describe_error
+from screentime.model import Day, Meter, SAVE_GRACE, Signals
+from screentime.parent_controls import resume_parent_controls
+from screentime.session_agent import _loop, grace_detail
+from screentime.staging import ACTIVE_TEST_LIMIT, BLOCK_PERIOD, ActiveTest
+from screentime.storage import read_state, write_json, write_state, write_weekly_settings
+
+WALL = datetime(2026, 12, 15, 12)
+SCHEDULE = (Day(0, 1440, 5, "network_only"),) * 7
+DATE = WALL.date().isoformat()
+CHILD = "S-1-5-21-123-456-789-1001"
+
+
+class Filter:
+    def __init__(self, sid):
+        self.active = False
+
+    def start(self):
+        self.active = True
+
+    def close(self):
+        self.active = False
+
+
+class ActiveTestCases(unittest.TestCase):
+    def test_waiting_test_expires_and_cutoff_timer_does_not_extend(self):
+        staging = ActiveTest(1)
+        self.assertIsNone(staging.finish(ACTIVE_TEST_LIMIT))
+        self.assertEqual(staging.finish(1 + ACTIVE_TEST_LIMIT), "expired")
+        staging.blocked(50)
+        staging.blocked(80)
+        self.assertIsNone(staging.finish(50 + BLOCK_PERIOD - 1))
+        self.assertEqual(staging.finish(50 + BLOCK_PERIOD), "complete")
+
+    def test_warning_waits_for_a_child_desktop(self):
+        meter = Meter(SCHEDULE)
+        absent = meter.sample(WALL, 0, Signals(online=False), notice_ready=False)
+        self.assertIsNone(absent.notice)
+        present = meter.sample(WALL, 1, Signals(window=11), notice_ready=True)
+        self.assertEqual(present.notice.title, "5:00 of active time left")
+
+
+class SessionAgentTests(unittest.TestCase):
+    def test_curfew_reason_is_visible_on_the_sign_out_countdown(self):
+        desktop = Mock()
+        desktop.sample.return_value = Signals(window=11, pid=42)
+        desktop.pump.side_effect = [None, None, StopIteration]
+        channel = Mock()
+        channel.read.return_value = {
+            "state": "outside_hours", "target": None, "notice": None,
+            "sign_out_deadline": 70.1, "sign_out_reason": "curfew", "grace_deadline": None,
+        }
+        with patch.dict("sys.modules", {"winsound": Mock()}), patch(
+            "screentime.session_agent.time.monotonic", side_effect=[10, 10.1],
+        ), patch("screentime.session_agent.time.sleep"):
+            with self.assertRaises(StopIteration):
+                _loop(channel, desktop)
+        notice, _ = desktop.show.call_args.args
+        self.assertEqual(notice.title, "Outside allowed hours")
+        self.assertEqual(notice.palette, 5)
+        self.assertIn("1:00", notice.detail)
+
+    def test_sign_out_warning_stays_red_and_counts_down_in_the_child_desktop(self):
+        desktop = Mock()
+        desktop.sample.return_value = Signals(window=11, pid=42)
+        desktop.pump.side_effect = [None, None, None, None, StopIteration]
+        channel = Mock()
+        channel.read.return_value = {
+            "state": "allowance_used", "target": None, "notice": None,
+            "sign_out_deadline": 70.1, "grace_deadline": None,
+        }
+        sound = Mock()
+        with patch.dict("sys.modules", {"winsound": sound}), patch(
+            "screentime.session_agent.time.monotonic", side_effect=[10, 10.1, 11.2, 11.3],
+        ), patch("screentime.session_agent.time.sleep"):
+            with self.assertRaises(StopIteration):
+                _loop(channel, desktop)
+
+        desktop.show.assert_called_once()
+        notice, window = desktop.show.call_args.args
+        self.assertEqual(window, 11)
+        self.assertTrue(notice.blocked)
+        self.assertIn("1:00", notice.detail)
+        changed, = desktop.update_notice.call_args.args
+        self.assertTrue(changed.blocked)
+        self.assertIn("0:59", changed.detail)
+        sound.MessageBeep.assert_called_once()
+        self.assertEqual(channel.write.call_args.args[0]["presented"], "Windows sign-out")
+
+
+class IntegratedTrialCases(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        self.config, state, health = (folder / name for name in ("target.json", "state.json", "status.json"))
+        self.weekly_state = folder / "weekly.json"
+        write_state(state, SCHEDULE, {DATE: 299})
+        self.wall = WALL
+        self.enterContext(patch.dict("sys.modules", {
+            "screentime.clock_windows": SimpleNamespace(ScheduleClock=lambda _: SimpleNamespace(now=lambda: self.wall, at=lambda _: self.wall)),
+            "screentime.filter_windows": SimpleNamespace(ConnectionBlock=Filter),
+            "screentime.session_windows": SimpleNamespace(session_logon=lambda session, sid: None),
+        }))
+        self.enterContext(patch.multiple(
+            service, CONFIG=self.config, STATE=state, WEEKLY_STATE=self.weekly_state,
+            HEALTH=health, OVERRIDE=folder / "override.json",
+        ))
+        self.clock = self.enterContext(patch.object(service.time, "monotonic", return_value=10))
+        self.enterContext(patch.object(service.time, "time", side_effect=lambda: WALL.timestamp() + self.clock.return_value))
+        self.game = Signals(window=11, pid=42, keyboard_at=10, gpu=4)
+
+    def start(self, *, sign_out=False, stage=True, weekly=None):
+        write_json(self.config, {"sid": CHILD, "zone": "Test", "sign_out": sign_out, "weekly": weekly is not None})
+        if weekly is not None:
+            write_state(self.weekly_state, weekly, {DATE: 299})
+        return service.EnforcementService(Event(), stage=stage)
+
+    def frame(self, app, now, signals=None, closed=None, connected=True):
+        self.clock.return_value = now
+        return app._frame(now, signals or (self.game if connected else Signals(online=False)), closed, connected)
+
+    def test_expiry_then_red_cutoff_on_close(self):
+        app = self.start()
+        self.frame(app, 10)
+        expires = self.frame(app, 11)
+        self.assertEqual(expires["notice"]["title"], "Active time is up")
+        self.assertFalse(expires["notice"]["blocked"])
+        self.assertEqual(service.Notice(**expires["notice"]).palette, 2)
+        self.assertEqual(expires["target"], (11, 42))
+        self.assertEqual(expires["grace_deadline"], 11 + SAVE_GRACE)
+        self.assertIn("5:00", grace_detail(expires["grace_deadline"], 11))
+        self.frame(app, 11.5, closed=[11, 43])
+        self.assertFalse(app.block.active)
+        after_close = self.frame(app, 12, closed=[11, 42])
+        self.assertTrue(app.block.active)
+        self.assertIsNone(after_close["grace_deadline"])
+        self.assertEqual(after_close["notice"]["title"], "Network access paused")
+        self.assertTrue(after_close["notice"]["blocked"])
+        self.assertEqual(service.Notice(**after_close["notice"]).palette, 1)
+        self.assertEqual(app.last_status["network"], "blocked")
+        self.assertEqual(app.last_status["cutoff_delay"], 1)
+        self.assertEqual(app.stage.finish(12 + BLOCK_PERIOD), "complete")
+
+    def test_busy_admin_status_does_not_interrupt_cutoff_and_is_retried(self):
+        app = self.start(weekly=SCHEDULE)
+        self.frame(app, 10)
+        with patch.object(service, "write_json", side_effect=PermissionError("status.json is busy")):
+            expires = self.frame(app, 11)
+            self.assertEqual(expires["target"], (11, 42))
+            self.assertIsNotNone(expires["grace_deadline"])
+            after_close = self.frame(app, 12, closed=[11, 42])
+            self.assertTrue(after_close["notice"]["blocked"])
+            self.assertTrue(app.block.active)
+        stale = json.loads(service.HEALTH.read_text())
+        self.assertEqual(stale["network"], "available")
+        self.frame(app, 13)
+        self.assertEqual(json.loads(service.HEALTH.read_text())["network"], "blocked")
+        self.assertEqual(app.events.path.read_text().count("Could not refresh Admin status"), 1)
+
+    def test_grace_expires_and_cutoff_notice_reaches_reconnected_helper(self):
+        app = self.start()
+        self.frame(app, 10)
+        expires = self.frame(app, 11)
+        deadline = expires["grace_deadline"]
+        self.assertIn("0:01", grace_detail(deadline, deadline - 0.1))
+        self.frame(app, deadline - 0.1)
+        self.assertFalse(app.block.active)
+        self.frame(app, deadline, signals=Signals(online=False), connected=False)
+        self.assertTrue(app.block.active)
+        self.assertTrue(self.frame(app, deadline + 1)["notice"]["blocked"])
+        self.assertIsNone(self.frame(app, deadline + 2)["notice"])
+
+    def test_meter_report_keeps_browser_input_and_gpu_reading_after_user_switches(self):
+        app = self.start()
+        desktop = Signals("explorer.exe", 10, 41, mouse_at=10, gpu=0)
+        browser = Signals("firefox.exe", 11, 42, keyboard_at=11, mouse_at=11, gpu=0)
+        self.frame(app, 10, desktop)
+        self.frame(app, 11, browser)
+        self.frame(app, 12, signals=Signals(online=False), connected=False)
+        desk_sample, browser_sample = app.last_status["meter_readings"]
+        self.assertFalse(desk_sample["keyboard"])
+        self.assertTrue(desk_sample["mouse"])
+        self.assertEqual(browser_sample["app"], "firefox.exe")
+        self.assertEqual(browser_sample["state"], "gpu_idle")
+        self.assertTrue(browser_sample["keyboard"])
+        self.assertTrue(browser_sample["mouse"])
+        self.assertFalse(browser_sample["gpu_active"])
+        self.assertEqual(browser_sample["remaining"], 1)
+
+    def test_sign_out_requires_cutoff_and_only_requests_it_once(self):
+        app = self.start(sign_out=True)
+
+        def request(sid):
+            self.assertTrue(app.block.active)
+            self.assertEqual(sid, CHILD)
+            return True
+
+        logoff = Mock(side_effect=request)
+        app.agent = SimpleNamespace(request_logoff=logoff, logon=1, session=7, process=SimpleNamespace(pid=42))
+        self.assertIn("final countdown", self.frame(app, 10)["notice"]["detail"])
+        expires = self.frame(app, 11)
+        due = 11 + SIGN_OUT_WARNING
+        self.assertEqual(expires["sign_out_deadline"], due)
+        self.assertIsNone(expires["target"])
+        for now in range(12, due):
+            self.frame(app, now)
+        logoff.assert_not_called()
+        self.assertFalse(app.block.active)
+        with patch.object(app.block, "start", side_effect=OSError("Cutoff failed")):
+            self.frame(app, due)
+        logoff.assert_not_called()
+        for now in range(due + 1, due + 4):
+            self.frame(app, now)
+        self.assertTrue(app.block.active)
+        app.agent.logon = 2
+        self.frame(app, due + 4)
+        self.assertTrue(app.block.active)
+        logoff.assert_called_once_with(CHILD)
+        self.assertIn("accepted", app.last_status["sign_out_status"])
+        log = app.events.path.read_text()
+        self.assertLess(log.index("Final sign-out countdown"), log.index("Network cutoff applied"))
+        self.assertLess(log.index("Network cutoff applied"), log.index("Windows accepted"))
+
+    def test_sleep_or_a_missing_desktop_requires_a_fresh_countdown(self):
+        app = self.start(sign_out=True)
+        logoff = Mock()
+        app.agent = SimpleNamespace(request_logoff=logoff, logon=1, session=7, process=SimpleNamespace(pid=42))
+        self.frame(app, 10)
+        self.frame(app, 11)
+        resumed = self.frame(app, 400)
+        self.assertEqual(resumed["sign_out_deadline"], 400 + SIGN_OUT_WARNING)
+        self.frame(app, 401, connected=False)
+        unlocked = self.frame(app, 402)
+        self.assertEqual(unlocked["sign_out_deadline"], 402 + SIGN_OUT_WARNING)
+        logoff.assert_not_called()
+
+    def test_weekly_combined_mode_times_sign_out_from_the_cutoff(self):
+        schedule = (Day(0, 1440, 5, "network_then_sign_out"),) * 7
+        app = self.start(weekly=schedule)
+        logoff = Mock(return_value=True)
+        app.agent = SimpleNamespace(request_logoff=logoff, logon=1, session=7, process=SimpleNamespace(pid=42))
+        self.frame(app, 10)
+        self.assertEqual(self.frame(app, 11)["target"], (11, 42))
+        self.frame(app, 12, closed=[11, 42])
+        self.assertTrue(app.block.active)
+        due = 12 + OFFLINE_BEFORE_SIGN_OUT
+        self.assertIsNone(self.frame(app, due - SIGN_OUT_WARNING - 1)["sign_out_deadline"])
+        self.assertEqual(self.frame(app, due - SIGN_OUT_WARNING)["sign_out_deadline"], due)
+        for now in range(due - SIGN_OUT_WARNING + 1, due):
+            self.frame(app, now)
+        logoff.assert_not_called()
+        self.frame(app, due)
+        logoff.assert_called_once_with(CHILD)
+
+        reopened = service.EnforcementService(Event(), stage=True)
+        self.frame(reopened, due + 1, connected=False)
+        self.assertTrue(reopened.block.active)
+        self.assertEqual(reopened.last_status["remaining"], 0)
+
+    def test_weekly_schedule_bounds_access_even_with_available_minutes(self):
+        schedule = (Day(480, 1260, 5, "network_only"),) * 7
+        self.wall = WALL.replace(hour=21)
+        app = self.start(weekly=schedule)
+        self.frame(app, 10, connected=False)
+        self.assertTrue(app.block.active)
+        self.wall = self.wall.replace(hour=8) + timedelta(days=1)
+        reopened = self.frame(app, 11, connected=False)
+        self.assertFalse(app.block.active)
+        self.assertEqual(app.last_status["remaining"], 300)
+        self.assertIsNone(reopened["sign_out_deadline"])
+
+    def test_saving_a_larger_allowance_releases_the_cutoff_without_resetting_usage(self):
+        app = self.start(weekly=SCHEDULE)
+        self.frame(app, 10)
+        self.frame(app, 11)
+        self.frame(app, 12, closed=[11, 42])
+        self.assertTrue(app.block.active)
+        longer = (Day(0, 1440, 7, "network_only"),) * 7
+        prefs = self.weekly_state.with_name(service.WEEKLY_SETTINGS_NAME)
+        write_weekly_settings(prefs, CHILD, longer, "Test")
+        self.frame(app, 13, connected=False)
+        self.assertFalse(app.block.active)
+        self.assertEqual(app.last_status["remaining"], 120)
+        self.assertEqual(app.last_status["used"], 300)
+        self.assertEqual(read_state(self.weekly_state)[1][DATE], 300)
+
+        reopened = service.EnforcementService(Event(), stage=True)
+        self.frame(reopened, 14, connected=False)
+        self.assertEqual(reopened.last_status["remaining"], 120)
+        self.assertFalse(reopened.block.active)
+
+    def test_malformed_saved_settings_leave_the_current_schedule_in_effect(self):
+        app = self.start(weekly=SCHEDULE)
+        self.weekly_state.with_name(service.WEEKLY_SETTINGS_NAME).write_text("{", encoding="utf-8")
+        self.frame(app, 10)
+        self.assertEqual(app.meter.schedule, SCHEDULE)
+        self.assertTrue(app.last_status["weekly_error"])
+
+    def parent_action(self, app, now, action, value=None):
+        reply = Future()
+        app.parent.pending.put_nowait((action, value, reply))
+        self.frame(app, now, connected=False)
+        return reply.result(timeout=0)
+
+    def test_parent_time_extension_unblocks_without_erasing_time_already_used(self):
+        app = self.start(weekly=SCHEDULE)
+        self.frame(app, 10)
+        self.frame(app, 11)
+        self.frame(app, 12, closed=[11, 42])
+        self.assertTrue(app.block.active)
+        self.parent_action(app, 13, "adjust", 2)
+        self.assertFalse(app.block.active)
+        self.assertEqual(app.parent.snapshot["used"], 300)
+        self.assertEqual(app.parent.snapshot["remaining"], 120)
+        self.assertEqual(app.meter.schedule[WALL.weekday()].allowance, 5)
+        renewed = service.EnforcementService(Event(), stage=True)
+        self.frame(renewed, 14, connected=False)
+        self.assertEqual(renewed.parent.snapshot["remaining"], 120)
+
+    def test_parent_grant_and_pause_emit_distinct_timed_notices_to_the_current_logon(self):
+        app = self.start(weekly=(Day(0, 1440, 20, "network_only"),) * 7)
+        app.agent = SimpleNamespace(logon=1, session=7, process=SimpleNamespace(pid=42))
+        self.frame(app, 10)
+        self.parent_action(app, 11, "adjust", 2)
+        extra = service.Notice(**self.frame(app, 12)["notice"])
+        self.assertEqual((extra.title, extra.palette, extra.seconds), ("2 minutes added", 3, 12.5))
+        self.parent_action(app, 13, "pause")
+        self.assertIsNone(self.frame(app, 14)["notice"])
+        pause = service.Notice(**self.frame(app, 25)["notice"])
+        self.assertEqual((pause.title, pause.palette, pause.seconds), ("Restrictions lifted until midnight", 4, 12.5))
+        self.assertIsNone(self.frame(app, 26)["notice"])
+
+    def test_adjusted_allowance_rearms_ten_and_five_minute_warnings_after_low_balance(self):
+        app = self.start(weekly=SCHEDULE)
+        app.agent = SimpleNamespace(logon=1, session=7, process=SimpleNamespace(pid=42))
+        self.game = Signals(window=11, pid=42, gpu=4)
+        app.meter.usage[DATE] = 240
+        self.assertEqual(self.frame(app, 10)["notice"]["title"], "1:00 of active time left")
+
+        self.parent_action(app, 23, "adjust", 9)
+        at_ten = self.frame(app, 24)
+        self.assertEqual(app.parent.snapshot["remaining"], 600)
+        self.assertEqual(at_ten["notice"]["title"], "10:00 of active time left")
+        self.assertIsNone(self.frame(app, 25)["notice"])
+        self.assertEqual(self.frame(app, 37)["notice"]["title"], "9 minutes added")
+
+        self.parent_action(app, 38, "adjust", -5)
+        self.assertEqual(app.parent.snapshot["remaining"], 300)
+        self.assertIsNone(self.frame(app, 39)["notice"])
+        self.assertEqual(self.frame(app, 50)["notice"]["title"], "5:00 of active time left")
+        self.assertIsNone(self.frame(app, 51)["notice"])
+
+    def test_cutoff_sign_in_notice_shows_once_per_logon(self):
+        app = self.start(weekly=SCHEDULE)
+        app.agent = SimpleNamespace(logon=1, session=7, process=SimpleNamespace(pid=42))
+        self.frame(app, 10)
+        self.frame(app, 11)
+        cutoff = service.Notice(**self.frame(app, 12, closed=[11, 42])["notice"])
+        self.assertEqual(cutoff.palette, 1)
+        self.frame(app, 13, connected=False)
+        self.assertIsNone(self.frame(app, 14)["notice"])
+        app.agent.logon = 2
+        login = service.Notice(**self.frame(app, 15)["notice"])
+        self.assertEqual((login.title, login.palette, login.seconds), ("Internet access is paused", 6, 12.5))
+        self.assertIsNone(self.frame(app, 16)["notice"])
+
+    def test_parent_pause_and_resume_override_curfew_then_pause_expires_at_midnight(self):
+        app = self.start(weekly=(Day(480, 1260, 5, "network_only"),) * 7)
+        self.wall = WALL.replace(hour=23, minute=59)
+        self.frame(app, 10, connected=False)
+        self.assertTrue(app.block.active)
+        self.parent_action(app, 11, "pause")
+        self.assertFalse(app.block.active)
+        self.assertTrue(app.parent.snapshot["paused"])
+        self.parent_action(app, 12, "resume")
+        self.assertTrue(app.block.active)
+        self.parent_action(app, 13, "pause")
+        self.wall += timedelta(minutes=1)
+        self.frame(app, 14, connected=False)
+        self.assertTrue(app.block.active)
+        self.assertFalse(app.parent.snapshot["paused"])
+
+    def test_kill_switch_blocks_now_warns_before_sign_out_and_keeps_curfew_reason(self):
+        app = self.start(weekly=(Day(480, 1260, 5, "network_only"),) * 7)
+        stop_child = Mock(return_value=True)
+        app.agent = SimpleNamespace(logon=24, session=7, process=SimpleNamespace(pid=42), request_logoff=stop_child)
+        result = self.parent_action(app, 10, "stop")
+        self.assertIn("Internet cutoff active", result)
+        stop_child.assert_not_called()
+        self.assertTrue(app.block.active)
+        self.assertTrue(app.parent.snapshot["stopped"])
+        packet = self.frame(app, 11)
+        due = 11 + KILL_SWITCH_WARNING
+        self.assertEqual(due - 11, 25)
+        self.assertEqual(packet["sign_out_deadline"], due)
+        self.assertEqual(packet["sign_out_reason"], "parent")
+        for now in range(12, due):
+            self.frame(app, now)
+        stop_child.assert_not_called()
+        self.frame(app, due)
+        stop_child.assert_called_once_with(CHILD)
+        self.wall = WALL.replace(hour=22)
+        app.agent.logon = 25
+        packet = self.frame(app, due + 1)
+        self.assertEqual(packet["sign_out_reason"], "curfew")
+        self.assertEqual(packet["sign_out_deadline"], due + 1 + SIGN_OUT_WARNING)
+        self.wall = WALL
+        self.parent_action(app, due + 2, "restore", 15)
+        self.assertFalse(app.block.active)
+        self.assertFalse(app.parent.snapshot["stopped"])
+        self.assertGreater(app.parent.snapshot["restore_until"], 0)
+
+    def test_weekly_start_clears_saved_stop_but_service_restart_keeps_it(self):
+        app = self.start(weekly=SCHEDULE)
+        self.parent_action(app, 10, "adjust", 2)
+        self.parent_action(app, 11, "stop")
+
+        restarted = service.EnforcementService(Event(), stage=True)
+        restarted.agent = SimpleNamespace(logon=24, session=7, process=SimpleNamespace(pid=42))
+        blocked = self.frame(restarted, 12)
+        self.assertEqual(blocked["sign_out_deadline"], 12 + SIGN_OUT_WARNING)
+        self.assertTrue(restarted.block.active)
+        self.assertEqual(restarted.parent.snapshot["remaining"], 121)
+
+        resume_parent_controls(restarted.controls_path, CHILD)
+        resumed = service.EnforcementService(Event(), stage=True)
+        resumed.agent = restarted.agent
+        allowed = self.frame(resumed, 13)
+        self.assertIsNone(allowed["sign_out_deadline"])
+        self.assertFalse(resumed.block.active)
+        self.assertFalse(resumed.parent.snapshot["stopped"])
+        self.assertEqual(resumed.parent.snapshot["used"], 299)
+        self.assertEqual(resumed.parent.snapshot["remaining"], 121)
+
+    def test_subtraction_exhausts_without_creating_debt_even_with_partial_minutes(self):
+        for used in (3300, 3330.6):
+            with self.subTest(used=used):
+                self.weekly_state.with_name(service.CONTROLS_NAME).unlink(missing_ok=True)
+                app = self.start(weekly=(Day(0, 1440, 60, "network_only"),) * 7)
+                app.agent = SimpleNamespace(logon=12, session=7, process=SimpleNamespace(pid=42))
+                app.meter.usage[DATE] = used
+                self.parent_action(app, 10, "adjust", -15)
+                self.assertEqual(app.parent.snapshot["remaining"], 0)
+                self.assertTrue(app.block.active)
+                restarted = service.EnforcementService(Event(), stage=True)
+                restarted.agent = app.agent
+                self.parent_action(restarted, 11, "adjust", 5)
+                self.assertEqual(restarted.parent.snapshot["remaining"], 300)
+                self.assertFalse(restarted.block.active)
+                self.assertEqual(restarted.meter.usage[DATE], used)
+                self.assertEqual(self.frame(restarted, 12)["notice"]["title"], "5:00 of active time left")
+                self.assertEqual(self.frame(restarted, 25)["notice"]["title"], "5 minutes added")
+
+    def test_two_queued_parent_changes_apply_in_order(self):
+        app = self.start(weekly=SCHEDULE)
+        replies = [Future(), Future()]
+        for change, result in zip([10, -3], replies):
+            app.parent.pending.put_nowait(("adjust", change, result))
+        self.frame(app, 10, connected=False)
+        for result in replies:
+            self.assertTrue(result.result(timeout=0))
+        self.assertEqual(app.parent.snapshot["remaining"], 421)
+
+    def test_temporary_restore_preserves_kill_switch_through_restart_and_expiry(self):
+        with patch.object(service.time, "time", return_value=10000) as clock:
+            app = self.start(weekly=SCHEDULE)
+            self.parent_action(app, 10, "stop")
+            self.parent_action(app, 11, "restore", 1)
+            self.assertFalse(app.block.active)
+            self.assertTrue(app.parent.snapshot["stop_after_restore"])
+            clock.return_value = 10040
+            restarted = service.EnforcementService(Event(), stage=True)
+            restarted.agent = SimpleNamespace(logon=7, session=7, process=SimpleNamespace(pid=42))
+            self.frame(restarted, 51)
+            self.assertFalse(restarted.block.active)
+            clock.return_value = 10060
+            expired = self.frame(restarted, 71)
+            self.assertTrue(restarted.block.active)
+            self.assertTrue(restarted.parent.snapshot["stopped"])
+            self.assertEqual(expired["sign_out_deadline"], 71 + SIGN_OUT_WARNING)
+            self.parent_action(restarted, 72, "resume")
+            self.assertFalse(restarted.block.active)
+            self.assertFalse(restarted.parent.snapshot["stopped"])
+
+    def test_sign_out_errors_and_unconfirmed_success_are_bounded(self):
+        for response in (OSError("Windows rejected sign-out"), True, False):
+            with self.subTest(response=response):
+                self.weekly_state.with_name(service.CONTROLS_NAME).unlink(missing_ok=True)
+                self.clock.return_value = 10
+                app = self.start(weekly=(Day(0, 1440, 5, "sign_out"),) * 7)
+                request = Mock(side_effect=[response] * 3)
+                app.agent = SimpleNamespace(logon=9, session=7, process=SimpleNamespace(pid=42), request_logoff=request)
+                with patch("screentime.session_windows.session_logon", return_value=9):
+                    for now in range(10, 270):
+                        self.frame(app, now)
+                self.assertEqual(request.call_count, 3)
+                self.assertIn("three attempts", app.parent.snapshot["alerts"][0])
+                self.parent_action(app, 271, "adjust", 5)
+                self.assertFalse(app.parent.snapshot["alerts"])
+                self.assertIsNone(app.sign_out_attempt)
+
+    def test_sign_out_retry_is_verified_and_does_not_target_next_session(self):
+        app = self.start(weekly=(Day(0, 1440, 5, "sign_out"),) * 7)
+        request = Mock(side_effect=[PermissionError("busy"), True])
+        app.agent = SimpleNamespace(logon=9, session=7, process=SimpleNamespace(pid=42), request_logoff=request)
+        with patch("screentime.session_windows.session_logon", return_value=9) as probe:
+            for now in range(10, 78):
+                self.frame(app, now)
+            self.assertEqual(request.call_count, 2)
+            probe.assert_called_with(7, CHILD)
+            probe.return_value = None
+            self.assertIsNone(self.frame(app, 79)["sign_out_deadline"])
+            self.assertIn("confirmed", app.sign_out_status)
+            app.agent.logon = 10
+            self.assertEqual(self.frame(app, 80)["sign_out_deadline"], 80 + SIGN_OUT_WARNING)
+            self.assertEqual(request.call_count, 2)
+
+    def test_grant_cancels_countdown_while_same_child_keeps_playing(self):
+        app = self.start(weekly=(Day(0, 1440, 5, "sign_out"),) * 7)
+        request = Mock()
+        app.agent = SimpleNamespace(logon=9, session=7, process=SimpleNamespace(pid=42), request_logoff=request)
+        self.frame(app, 10)
+        self.assertIsNotNone(self.frame(app, 11)["sign_out_deadline"])
+        app.parent.pending.put_nowait(("adjust", 5, Future()))
+        for now in range(12, 90):
+            self.assertIsNone(self.frame(app, now)["sign_out_deadline"])
+        request.assert_not_called()
+
+    def test_unresponsive_monitor_requires_verified_console_and_recovers(self):
+        app = self.start(weekly=SCHEDULE)
+        def absent(now, logon):
+            self.clock.return_value = now
+            return app._frame(now, Signals(online=False), None, False, missing_logon=logon)
+
+        for now in range(10, 50):
+            absent(now, None)
+        self.assertFalse(app.block.active)
+        absent(51, 5)
+        absent(300, 5)  # resumed after sleep
+        for now in range(301, 330):
+            absent(now, 5)
+        self.assertFalse(app.block.active)
+        absent(330, 5)
+        self.assertTrue(app.block.active)
+        self.assertTrue(app.parent.snapshot["alerts"])
+        self.assertEqual(app.parent.snapshot["used"], 299)
+        self.frame(app, 331, Signals(window=11, pid=42, gpu=5))
+        self.assertFalse(app.block.active)
+        self.assertFalse(app.parent.snapshot["alerts"])
+        self.assertEqual(app.parent.snapshot["state"], "afk")
+        for now in range(332, 364):
+            absent(now, 5)
+        self.assertTrue(app.block.active)
+        app.parent.pending.put_nowait(("restore", 5, Future()))
+        absent(364, 5)
+        self.assertFalse(app.block.active)
+        absent(365, None)
+        self.assertFalse(app.parent.snapshot["alerts"])
+
+    def test_clock_jumps_do_not_reset_the_balance_or_extend_restoration(self):
+        with patch.object(service.time, "time", return_value=10000) as epoch:
+            app = self.start(weekly=SCHEDULE)
+            app.clock.at = lambda stamp: WALL + timedelta(seconds=stamp - 10000)
+            self.parent_action(app, 10, "restore", 1)
+            for stamp, now in [(96400, 11), (-76400, 71)]:
+                epoch.return_value = stamp
+                self.frame(app, now, connected=False)
+                self.assertEqual(app.parent.snapshot["date"], DATE)
+                self.assertEqual(app.parent.snapshot["used"], 299)
+                self.assertTrue(app.parent.snapshot["alerts"])
+            self.assertIsNone(app.parent.snapshot["restore_until"])
+            epoch.return_value = 10062
+            self.frame(app, 72, connected=False)
+            self.assertFalse(app.parent.snapshot["alerts"])
+            epoch.return_value += 86400
+            self.frame(app, 86472, connected=False)
+            self.assertEqual(app.parent.snapshot["used"], 0)
+
+    def test_busy_usage_file_preserves_latest_balance_and_enforcement(self):
+        app = self.start(weekly=SCHEDULE)
+        self.frame(app, 10)
+        with patch.object(service, "write_state", side_effect=PermissionError("busy")) as write:
+            self.frame(app, 11)
+            self.frame(app, 12, closed=[11, 42])
+            self.assertTrue(app.block.active)
+            self.assertTrue(app.parent.snapshot["alerts"])
+            self.assertEqual(read_state(self.weekly_state)[1][DATE], 299)
+            write.assert_called_once()
+        self.frame(app, 14)
+        self.assertEqual(read_state(self.weekly_state)[1][DATE], 300)
+        self.assertFalse(app.parent.snapshot["alerts"])
+        self.assertTrue(app.block.active)
+
+    def test_weekly_sign_out_only_preserves_network_during_final_warning(self):
+        app = self.start(weekly=(Day(0, 1440, 5, "sign_out"),) * 7)
+        logoff = Mock(return_value=True)
+        app.agent = SimpleNamespace(request_logoff=logoff, logon=1, session=7, process=SimpleNamespace(pid=42))
+        for now in range(10, 11 + SIGN_OUT_WARNING):
+            self.frame(app, now)
+        self.assertFalse(app.block.active)
+        logoff.assert_not_called()
+        self.frame(app, 11 + SIGN_OUT_WARNING)
+        logoff.assert_called_once_with(CHILD)
+        self.assertFalse(app.block.active)
+
+    def test_sign_out_setting_has_no_effect_on_resident_service(self):
+        app = self.start(sign_out=True, stage=False)
+        logoff = Mock()
+        app.agent = SimpleNamespace(request_logoff=logoff, logon=1, session=7, process=SimpleNamespace(pid=42))
+        self.frame(app, 10)
+        self.frame(app, 11)
+        self.frame(app, 12, closed=[11, 42])
+        self.assertTrue(app.block.active)
+        logoff.assert_not_called()
+
+
+class EventLogCases(unittest.TestCase):
+    def test_clear_resets_both_text_logs_and_keeps_active_writer_working(self):
+        with TemporaryDirectory() as folder:
+            folder = Path(folder)
+            events = EventLog(folder / "events.txt")
+            errors = EventLog(folder / "admin-errors.txt")
+            ledger = folder / "activity.sqlite3"
+            ledger.write_bytes(b"usage ledger")
+            events.write(WALL, "Previous event.")
+            errors.write(WALL, "Previous error.")
+
+            clear_events(folder)
+            self.assertEqual(combined_events(events, errors, WALL), "")
+            self.assertEqual(ledger.read_bytes(), b"usage ledger")
+
+            events.write(WALL, "New event.")
+            errors.write(WALL, "New error.")
+            report = combined_events(events, errors, WALL)
+            self.assertTrue(report.startswith("Screen Time | 2026-12\n"))
+            self.assertIn("New event.", report)
+            self.assertIn("New error.", report)
+            self.assertNotIn("Previous", report)
+
+    def test_admin_diagnostic_keeps_windows_cause_and_omits_raw_error_values(self):
+        with TemporaryDirectory() as folder:
+            log = EventLog(Path(folder) / "admin-errors.txt")
+            error = PermissionError(13, "Access denied", str(Path(folder) / "screen-time-test.tmp"))
+            error.filename2 = str(Path(folder) / "status.json")
+            error.winerror = 5
+            try:
+                try:
+                    raise error
+                except PermissionError as cause:
+                    raise OSError("Example private input") from cause
+            except OSError as failure:
+                log.write(WALL, f"Start weekly schedule failed. {describe_error(failure)}")
+
+            entry = log.read(month=WALL.strftime("%Y-%m"))
+            self.assertIn("Start weekly schedule failed", entry)
+            self.assertIn("PermissionError [WinError 5] (status.json)", entry)
+            self.assertIn("test_active_trial.py:", entry)
+            self.assertNotIn("Example private input", entry)
+            self.assertNotIn(folder, entry)
+            self.assertEqual(log.read(month="2027-01"), "")
+
+    def test_log_rolls_over_on_the_first_and_preserves_current_entries_on_upgrade(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "events.txt"
+            new_month = datetime(2027, 1, 1)
+            path.write_text("Screen Time | 2026-W51\n2026-12-18 13:00:00  Started.\n")
+            log = EventLog(path)
+            log.rotate(new_month - timedelta(days=1))
+            self.assertIn("Started.", path.read_text())
+            log.rotate(new_month)
+            self.assertIn("Screen Time | 2027-01", path.read_text())
+            self.assertNotIn("Started.", path.read_text())
+
+    def test_reopen_preserves_current_month_and_replaces_old_month(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "events.txt"
+            EventLog(path).write(WALL, "Warning sent.")
+            EventLog(path).write(WALL, "Network cutoff applied.")
+            self.assertIn("2026-12-15 12:00:00  Warning sent.", path.read_text())
+            self.assertIn("Network cutoff applied.", path.read_text())
+            EventLog(path).write(WALL + timedelta(days=7), "Weekly schedule started.")
+            self.assertIn("Warning sent.", path.read_text())
+            EventLog(path).write(WALL.replace(month=1, year=2027), "Weekly schedule started.")
+            self.assertNotIn("Warning sent.", path.read_text())
+            self.assertIn("Weekly schedule started.", path.read_text())
+
+    def test_log_keeps_recent_entries_inside_size_limit(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "events.txt"
+            log = EventLog(path)
+            for _ in range(200):
+                log.write(WALL, "Repeated event. " * 30)
+            log.write(WALL, "Network rules removed.")
+            self.assertLessEqual(path.stat().st_size, log.LIMIT)
+            self.assertTrue(path.read_text().endswith("Network rules removed.\n"))

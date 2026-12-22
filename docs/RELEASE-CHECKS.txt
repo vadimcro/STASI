@@ -1,0 +1,111 @@
+STASI v0.13.1  |  Windows x64 release checklist
+
+Test on one PC first. No PowerShell commands are needed.
+Save work in the child's account before any test that could sign it out.
+Keep the previous ZIP, the Admin login and a copy of today's original settings.
+If anything goes wrong, switch to Admin and choose Stop and restore.
+This releases the service's network rules and stops automatic startup.
+
+1. UPDATE AND CHECK ACCESS
+
+[ ] Sign in as Admin. Close the old Admin panel. Extract the entire new ZIP
+    into a fresh folder under Admin's account. Open STASI and
+    double-click "Open STASI Admin.cmd". Approve Windows elevation.
+[ ] Confirm STASI v0.13.1 appears once in the title bar. Open it again. Only one
+    Admin window should remain. Select the child's display name, e.g. Alex.
+[ ] Check Weekly schedule and LAN dashboard. The local editor, Save, password
+    controls, Export certificate and Stop and restore should still be present.
+    Record today's hours, allowance, expiry action and remaining balance.
+[ ] Set today's hours to include the test and select Cut Internet. Allow
+    enough time for about 12 active minutes to remain, including time used.
+    Choose Save, Back, then Start protection or Restart protection once.
+    Explicit start clears temporary overrides. Today's usage stays recorded.
+[ ] Open the same saved HTTPS address on the Mac and Android home Wi-Fi.
+    The existing address, password and trusted certificate should work without
+    pressing Enable again. Stop if you see an unexpected certificate warning.
+    A first installation needs LAN dashboard setup as described in README.md.
+
+2. DASHBOARD AND MINUTES
+
+[ ] Confirm the browser title and heading read STASI v0.13.1. The logo
+    should grow to 110%, settle smoothly to 100% without a second bounce
+    and hold still for one second. Reduced motion can show a still image.
+    In Android portrait, check the stopwatch and globe are round, the
+    calendar fits and the controls need no sideways scrolling.
+[ ] Confirm the eye hides the password after three seconds. Sign in, check
+    the child's name, then check that the three expandable sections start shut.
+[ ] Look at the status strip under the three readings. Check that it matches
+    today's schedule. When you try Lift Restrictions and Resume as Scheduled
+    in step 3, check the strip changes with them.
+[ ] Open Usage statistics. For Israel the columns should run Sunday through
+    Saturday. Other saved zones start Monday. Try all four ranges. Check
+    the last date matches Local date and tap a day for its exact total.
+    Blank cells fall outside the range. No need to change the PC time zone.
+[ ] In both weekly editors, try blank, 1.5, -1, 1e2, 1441 and pasted 12x.
+    Typing may be filtered. An invalid value must never save. Cancel or go
+    Back without committing test values. Valid weekly limits are 0 to 1440.
+[ ] In Add/Subtract try 0, 1441 and pasted text. In Restore Access try 0
+    and 121. No action should go through. Try valid amounts and cancel the
+    confirmation. Check that this leaves the balance unchanged.
+[ ] Leave one signed-in browser untouched for 10 minutes during later checks.
+    Return to it and confirm another sign-in is required.
+
+3. METER, OVERLAYS AND BALANCE
+
+[ ] Switch to the child, open Roblox or Minecraft and play. With foreground
+    GPU activity, keyboard alone or mouse alone should count. Leave both
+    untouched for 45 seconds. Once AFK, the balance should hold. Resume play.
+[ ] Watch the 10-minute warning. Add 2 minutes from the parent device and
+    look for the blue notice. Cross 10 again. Continue to 5 and 2 minutes.
+    To speed up, subtract whole minutes to just ABOVE each threshold and play
+    through it. Leave at least 15 seconds between notices.
+[ ] Listen for one Windows sound per new notice and no repeated tone on each
+    countdown tick. Game volume should stay the same. If silent, record the
+    Windows sound scheme and audio output in use. Do not change game settings.
+[ ] Try Lift Restrictions, check the green notice and paused meter, then
+    Resume as Scheduled. Check the balance and Internet state.
+[ ] With less than 5 minutes left, subtract 10. Confirm the preview says
+    zero and save the game. Close it at the orange save notice. Check a new
+    browser request fails and the parent dashboard is still reachable.
+    Add 5 minutes. Expect about 5 minutes available and Internet back.
+    Time already used must stay recorded. This test changes today's balance.
+
+4. RECOVERY, SIGN-OUT AND REBOOT
+
+[ ] Save all work. Press Kill Switch while the child is active. Internet
+    should pause immediately and a 25-second warning should start. Before
+    zero, use Restore Access for 1 minute. The warning should clear and
+    Internet should return. When that minute ends, the block should return
+    with a fresh 60-second warning. Choose Resume as Scheduled to cancel.
+[ ] With the child active again, press Kill Switch and let it run to zero.
+    Only the child should sign out. Sign back in as the child. Expect the
+    reason and a full 60-second countdown. Choose Resume as Scheduled.
+[ ] Restart the PC with protection running. Sign directly into the child
+    account. Confirm the dashboard, today's used time and enforcement return
+    without opening Admin or approving another Windows prompt.
+[ ] In the child account, open C:\Program Files\HomeScreenTimeStage and run
+    "Check STASI Protection.cmd". Record CHECK or FAILED lines. This
+    requests permissions without trying to delete files or stop the service.
+    The installed Admin launcher should refuse the standard account.
+[ ] Switch to Admin. Open Diagnostics. Look for Denied on the helper and
+    protected data checks. Report Unexpected access, Not verified or missing
+    results. Check Meter readings, then Back. Do not change the system clock,
+    damage files, or deliberately interrupt the service to simulate failure.
+
+5. LOGS, CLEANUP AND REPORT
+
+[ ] Check Usage statistics on Android. Compare the app, active periods,
+    idle time and grants with the test. Wait for an update if needed.
+    Download log on the dashboard and Export log in Admin. Search each
+    saved file for the Kill Switch, countdown and Windows sign-out events.
+    Keep both exports. Do not clear the logs during this test.
+[ ] Restore today's original weekly settings. Use Resume as Scheduled to
+    clear any remaining override. Weekly edits preserve same-day adjustments.
+    Check the resulting balance and correct with Add or Subtract as needed.
+    For a staging-only PC, finish with Stop and restore and verify Internet
+    access. Leave protection enabled only if you intend to keep using it.
+
+Report the build, number of each failed step, local time, displayed remaining
+time, game and window mode, and whether the visual and sound each worked.
+Send the relevant log lines and any Diagnostics alerts. Leave out passwords,
+private keys and personal information.
