@@ -2,7 +2,9 @@
 
 **v0.13.1 · Stable · Windows x64 · 22 December 2026**
 
-**Author** Vadim K.Riez
+
+<img width="1448" height="1086" alt="image" src="https://github.com/user-attachments/assets/1d2f965a-69ad-4803-910b-66c2c3f174c9" />
+
 
 STASI lets a parent set a daily allowance for active PC use, warn a child before time runs out, and manage access from a browser on the home network. Each monitored PC runs its own Windows service and password-protected HTTPS dashboard. It works locally without a cloud account or an always-on server.
 
