@@ -11,6 +11,52 @@ STASI lets a parent set a daily allowance for active PC use, warn a child before
 
 For example, a parent can allow use from 08:00 to 21:00 with 120 active minutes. A break pauses the active-time counter after the inactivity threshold. The 21:00 closing time still applies even if the child has minutes left.
 
+***
+
+### Before you install STASI
+
+***
+
+Do this once on **each child's PC**. You'll manage STASI from a separate Windows account. Your child can keep their usual sign-in, games and files.
+
+### 1. Create and test a parent administrator account
+
+If you already have a parent-only administrator account, skip to the sign-in check below. Otherwise, sign in with an existing administrator account and follow these Windows 10 steps.
+
+1. Open **Settings → Accounts → Family & other users → Add someone else to this PC**.
+2. To create a local account, choose **I don't have this person's sign-in information**, then **Add a user without a Microsoft account**. Pick a name such as `Parent` and a password only parents know.
+3. Select the new account under **Other users** and choose **Change account type → Administrator → OK**.
+
+**Sign-in check** — Sign out, then sign in as the parent. Open **Settings → Accounts → Your info**. Only continue if you see **Administrator**. This ensures you can still manage the PC after the next step. [Microsoft's Windows account guide](https://support.microsoft.com/en-us/windows/security/identity-signin/manage-user-accounts-in-windows)
+
+### 2. Check the child's account
+
+From the parent account, open **Settings → Accounts → Family & other users** and select the child's existing account. If it says **Administrator**, choose **Change account type → Standard User → OK**. If it already says **Standard User**, leave it as it is.
+
+You don't need to delete or recreate the child's account. An administrator can change or disable STASI, so keep the parent password and PIN private.
+
+### 3. Keep the setup files in the parent's private folder
+
+Stay signed in as the parent. Download [STASI-v0.13.1-win-x64.zip](https://github.com/vadimcro/STASI/releases/download/v0.13.1/STASI-v0.13.1-win-x64.zip) to your own **Downloads** folder. Right-click the ZIP and choose **Extract All**. If you prepared the files on another computer, copy the **entire extracted STASI folder** into the parent's Downloads folder.
+
+Keep the ZIP and extracted folder out of shared folders and the child's account. Put away any USB drive you used. The Git source ZIP lacks the Windows components needed to run STASI.
+
+### 4. Reserve the PC's home network address for the web dashboard
+
+**Using only the controls on the child's PC?** You can skip this step.
+
+Your router usually runs **DHCP**, the service that assigns home network addresses. A **DHCP reservation** gives the PC the same address after the PC or router restarts. This matters because your dashboard bookmark and HTTPS certificate both use that address.
+
+1. Connect the PC as usual, using Ethernet or Wi-Fi. Open **Settings → Network & Internet → Status → Properties** and write down the **IPv4 address** for that connection, for example `192.168.1.50`. [Find your IP address in Windows](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/essential-network-settings-and-tasks-in-windows)
+2. Open your router's app or settings page. Look for **DHCP Reservation** or **Address Reservation**. Select the child's PC from the connected devices, match its current address and save the reservation. [Example from TP-Link](https://www.tp-link.com/us/support/faq/1795/)
+3. Check that the PC and address appear in the saved reservations. Reserve a different address for each PC. Leave Windows set to obtain its address automatically.
+
+Router menus vary. Find the brand and exact model on the router's label, then ask your preferred AI assistant a question like this.
+
+> My router is a [brand and exact model]. How do I set up a DHCP reservation so my child's PC keeps its current IPv4 address? Walk me through the menus and show me how to check that it worked.
+
+Keep router passwords and Wi-Fi keys private.
+
 ## Get started
 
 1. Get **STASI-v0.13.1-win-x64.zip** from the release. The Git source archive is for developers and omits the Windows runtime and native renderer.
