@@ -1,6 +1,6 @@
 # STASI
 
-**v0.13.1 · Stable · Windows x64 · 22 December 2026**
+**v0.14.3 · Stable · Windows x64 · 29 December 2026**
 
 
 <img width="1448" height="1086" alt="image" src="https://github.com/user-attachments/assets/1d2f965a-69ad-4803-910b-66c2c3f174c9" />
