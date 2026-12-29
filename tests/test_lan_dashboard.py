@@ -18,6 +18,7 @@ from unittest.mock import patch
 from screentime import APP_NAME
 from screentime.dashboard_settings import CONFIG_NAME, DashboardSettings, load_dashboard_settings, password_record
 from screentime.dashboard_tls import issue_identity
+from screentime.event_log import FOREGROUND_EVENTS_NAME, EventLog
 from screentime.lan_dashboard import Credentials, ParentServer
 from screentime.model import default_schedule
 from screentime.parent_controls import ParentMailbox
@@ -136,9 +137,11 @@ class ParentDashboardTests(unittest.TestCase):
                     self.assertEqual(code, 200)
                     self.assertEqual(accepted[-1], (action, value))
 
-    def test_event_log_includes_current_admin_errors_only_after_sign_in(self):
+    def test_event_log_includes_app_changes_and_current_admin_errors_only_after_sign_in(self):
         now = datetime.now()
         self.server.events.write(now, "Weekly schedule started.")
+        apps = EventLog(self.server.events.path.with_name(FOREGROUND_EVENTS_NAME))
+        apps.write(now, "Foreground app · RobloxPlayerBeta.exe")
         self.server.admin_errors.write(now.replace(day=1) - timedelta(days=1), "Previous month's Admin error.")
         self.assertEqual(self.exchange("/api/events")[0], 401)
         status, cookie, _ = self.exchange("/api/login", {"password": self.password})
@@ -148,6 +151,7 @@ class ParentDashboardTests(unittest.TestCase):
         self.assertEqual(result["filename"], f"screen-time-log-{now:%Y-%m-%d}.txt")
         events = result["events"]
         self.assertIn("Weekly schedule started.", events)
+        self.assertIn(f"{now:%Y-%m-%d %H:%M:%S}  Foreground app · RobloxPlayerBeta.exe", events)
         self.assertNotIn("Previous month's Admin error.", events)
 
         self.server.admin_errors.write(now, "Start weekly schedule failed. PermissionError [WinError 5] (status.json)")

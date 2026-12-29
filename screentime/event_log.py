@@ -12,6 +12,7 @@ import time
 from traceback import extract_tb
 
 SERVICE_EVENTS_NAME = "events.txt"
+FOREGROUND_EVENTS_NAME = "foreground-events.txt"
 ADMIN_ERRORS_NAME = "admin-errors.txt"
 
 @contextmanager
@@ -48,7 +49,7 @@ def clear_events(folder):
     folder = Path(folder)
     with _log_lock(folder), ExitStack() as stack:
         logs = []
-        for name in (SERVICE_EVENTS_NAME, ADMIN_ERRORS_NAME):
+        for name in (SERVICE_EVENTS_NAME, FOREGROUND_EVENTS_NAME, ADMIN_ERRORS_NAME):
             try:
                 logs.append(stack.enter_context((folder / name).open("r+b")))
             except FileNotFoundError:
@@ -58,7 +59,17 @@ def clear_events(folder):
 
 
 def combined_events(events, admin_errors, date):
-    sections = [events.read().strip()]
+    # Keep independent retention limits so rapid switching cannot crowd out
+    # enforcement events. Merge by local timestamp only when viewing/exporting.
+    service = events.read().strip()
+    header, _, body = service.partition("\n")
+    month = header.removeprefix("Screen Time | ") if header else date.strftime("%Y-%m")
+    apps = EventLog(events.path.with_name(FOREGROUND_EVENTS_NAME)).read(month=month)
+    if apps:
+        app_header, _, app_body = apps.partition("\n")
+        entries = body.splitlines() + app_body.splitlines()
+        service = "\n".join([header or app_header, *sorted(entries, key=lambda line: line[:19])])
+    sections = [service]
     if errors := admin_errors.read(month=date.strftime("%Y-%m")).strip():
         sections.append(f"Admin app errors\n{errors}")
     return "\n\n".join(section for section in sections if section)

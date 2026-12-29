@@ -20,7 +20,7 @@ from .enforcement import (
 )
 from .dashboard_settings import CONFIG_NAME as DASHBOARD_CONFIG_NAME, load_dashboard_settings
 from .activity_log import ActivityLog
-from .event_log import SERVICE_EVENTS_NAME, EventLog, describe_error
+from .event_log import FOREGROUND_EVENTS_NAME, SERVICE_EVENTS_NAME, EventLog, describe_error
 from .model import Day, Meter, Notice, SAVE_GRACE, SHORT_NOTICE_SECONDS, Signals, weekday_order
 from .parent_controls import CONTROLS_NAME, DayControls, ParentMailbox, read_parent_controls, write_parent_controls
 from .reliability import ClockGuard, DesktopHealth, SignOutAttempt
@@ -124,6 +124,10 @@ class EnforcementService:
         self.last_notice = None
         self.meter_readings = {}
         self.events = EventLog(HEALTH.with_name(SERVICE_EVENTS_NAME))
+        self.app_events = EventLog(HEALTH.with_name(FOREGROUND_EVENTS_NAME))
+        self.last_foreground = None
+        self.app_log_error = None
+        self.app_log_retry_at = 0
         self.log_error = None
         self.weekly_revision = None
         self.weekly_error = None
@@ -455,6 +459,8 @@ class EnforcementService:
 
     def _request_sign_out(self, now, wall):
         attempt = self.sign_out_attempt
+        if attempt.count:
+            self._event(wall, f"Retrying sign-out for the same child login (attempt {attempt.count + 1} of 3).")
         try:
             accepted = self.agent.request_logoff(self.sid)
         except OSError as error:
@@ -477,9 +483,14 @@ class EnforcementService:
         attempt = self.sign_out_attempt
         if not attempt:
             return
-        if not required or (logon is not None and logon != attempt.logon):
-            self.sign_out_attempt = None
-            self.sign_out_error = None
+        changed = logon is not None and logon != attempt.logon
+        if changed or not required:
+            # A new login can arrive between probes. Never retry against it.
+            if changed:
+                self._event(wall, "Child login changed during sign-out verification. Previous retries cancelled.")
+            self.sign_out_attempt = self.sign_out_error = None
+            if not self.stage_sign_out:  # The one-shot trial retains its final result.
+                self.sign_out_status = None
             return
         if not continuous or logon is None:
             attempt.needs_warning = True
@@ -490,11 +501,28 @@ class EnforcementService:
         try:
             current = session_logon(attempt.session, self.sid)
         except OSError as error:
-            attempt.check_at = now + 5
-            if not self.sign_out_error:
-                self.sign_out_error = f"Unable to verify Windows sign-out. {describe_error(error)}"
-                self._event(wall, self.sign_out_error)
-            return
+            from .session_windows import session_exists
+
+            # A failed token lookup alone cannot prove that the session ended.
+            detail = describe_error(error)
+            try:
+                gone = not session_exists(attempt.session)
+            except OSError as probe_error:
+                gone = False
+                detail += f" Session list unavailable. {describe_error(probe_error)}"
+            if not gone:
+                if not attempt.uncertain:
+                    self._event(wall, f"Sign-out verification pending. Retrying. {detail}")
+                if attempt.inconclusive(now) and not self.sign_out_error:
+                    self.sign_out_error = "Windows could not confirm sign-out after 15 seconds. Check the child’s PC."
+                    self._event(wall, f"{self.sign_out_error} {detail}")
+                return
+            self._event(wall, f"Original session absent from Windows session list. {detail}")
+            current = None
+        if attempt.uncertain and not attempt.failed and current == attempt.logon:
+            self._event(wall, "Verification resumed. The original child login is still present.")
+            self.sign_out_error = None
+            self.sign_out_status = "Windows still reports the original child login."
         decision = attempt.check(now, current)
         if decision == "complete":
             self.sign_out_attempt = self.sign_out_error = None
@@ -510,6 +538,29 @@ class EnforcementService:
                 # A child returning from sleep must see another full warning.
                 return
             self._request_sign_out(now, wall)
+
+    def _foreground_app(self, wall, now, signals, connected):
+        """Observe focus independently of the active-time meter. No paths or window titles."""
+        name = ""
+        if connected and signals.online and signals.window and signals.pid and signals.foreground:
+            name = " ".join(signals.foreground.replace("\\", "/").split("/")[-1].split())[:255]
+        if not self.weekly or now < self.app_log_retry_at:
+            return name
+        try:
+            self.app_events.rotate(wall)
+            # Window changes within the same app and the read-only tray do not
+            # count as app switches. A new Windows logon gets a fresh entry.
+            key = (wall.date(), self.agent.logon if self.agent else None, name.casefold())
+            if name and key != self.last_foreground:
+                self.app_events.write(wall, f"Foreground app · {name}")
+                self.last_foreground = key
+            self.app_log_error = None
+        except OSError as error:
+            if not self.app_log_error:
+                self._event(wall, f"Could not save foreground app changes. Will retry. {describe_error(error)}")
+            self.app_log_error = "Could not save app changes. Check disk space and permissions."
+            self.app_log_retry_at = now + 5
+        return name
 
     def _record_meter(self, wall, reading, signals):
         if not reading.foreground or reading.state in ("outside_hours", "allowance_used"):
@@ -547,6 +598,7 @@ class EnforcementService:
             self._run_parent_actions(now)
         wall = self.clock.at(self.epoch)
         self._event(wall)
+        foreground = self._foreground_app(wall, now, signals, connected)
         day = self.meter.schedule[wall.weekday()]
         self.controls = self.controls.for_date(wall.date().isoformat())
         override = self._override() if not self.weekly else None
@@ -602,8 +654,10 @@ class EnforcementService:
         if self._verify_sign_out(now, wall, logon, earliest is not None, continuous):
             logon = None  # Ignore a last in-flight packet from the ended session.
         waiting = self.sign_out_attempt
-        if waiting and (not waiting.needs_warning or waiting.failed or now < waiting.retry_at):
+        if waiting and (waiting.uncertain or not waiting.needs_warning or waiting.failed or now < waiting.retry_at):
             logon = None
+        if self.weekly and logon is not None and self.notified_logon not in (None, logon):
+            self._event(wall, "New child login detected.")
         if self.stage_sign_out and self.sign_out_status:
             logon = None
         previous_deadline = self.sign_out.deadline
@@ -611,7 +665,9 @@ class EnforcementService:
         sign_out_at = self.sign_out.step(now, logon, earliest, warning=KILL_SWITCH_WARNING if kill_warning else SIGN_OUT_WARNING)
         if sign_out_at is not None and sign_out_at != previous_deadline:
             self.sign_out_status = None
-            self._event(wall, "Final sign-out countdown queued.")
+            reason = "Parent ended session" if forced else "Outside allowed hours" if curfew else "Daily allowance used"
+            action = "Retry for same login" if waiting else "Final sign-out countdown"
+            self._event(wall, f"{action} queued. {reason}.")
         sign_out_due = sign_out_at is not None and now >= sign_out_at
         if self.stage_sign_out and exhausted:
             should_block = self.block.active or sign_out_due
@@ -675,7 +731,7 @@ class EnforcementService:
             elif reading.state == "outside_hours":
                 self._event(wall, "Outside allowed hours.")
         alerts = [msg for msg in (self.sign_out_error, self.monitor_error, self.usage_error, self.clock_error,
-                                  self.weekly_error, self.activity_error) if msg]
+                                  self.weekly_error, self.activity_error, self.app_log_error) if msg]
         status = reading.dashboard() | {
             "alerts": alerts,
             "desktop_checks": self.desktop_checks,
@@ -718,8 +774,10 @@ class EnforcementService:
                 "network": phase,
                 "network_error": self.network_error,
                 "child_connected": connected,
+                "foreground": foreground,
                 "activity_error": self.activity_error,
                 "sign_out_status": self.sign_out_status,
+                "verifying_sign_out": self.sign_out_attempt is not None and sign_out_at is None,
                 "paused": paused,
                 "stopped": forced,
                 "restore_until": override,
@@ -738,7 +796,7 @@ class EnforcementService:
                 self.status_retry_at = now + 1
             else:
                 self.status_write_failed = False
-        return {
+        reply = {
             "state": reading.state,
             "target": self.gate.target if grace_deadline is not None else None,
             "grace_deadline": grace_deadline,
@@ -746,6 +804,17 @@ class EnforcementService:
             "sign_out_reason": ("curfew" if curfew else "parent" if forced else None) if sign_out_at is not None else None,
             "notice": asdict(notice) if notice else None,
         }
+        if self.weekly and connected:
+            # Explicitly project the child's view. Never forward the parent dashboard
+            # snapshot, machine identifiers, activity history, credentials or errors.
+            reply["tray"] = {
+                "name": self.child_name[:32], "today": reading.weekday,
+                "remaining": reading.remaining, "used": reading.used, "allowance": allowance,
+                "curfew_in": reading.curfew_in, "network": phase, "paused": paused, "stopped": forced,
+                "restore_in": max(0, ceil(override - self.epoch)) if override else 0,
+                "week": [(i, self.parent.snapshot["schedule"][i]) for i in weekday_order(self.zone)],
+            }
+        return reply
 
 
 def dispatch(*, stage=False):

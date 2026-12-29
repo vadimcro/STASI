@@ -28,7 +28,10 @@ h2 { font-size: 1.25rem; margin-bottom: 0.8rem; }
 .summary > div + div { border-left: 1px solid #bacfc1; }
 .summary .label { color: #3e5b4c; }
 .summary .value, #remaining { display: block; font-weight: 750; font-size: clamp(1.22rem, 3.6vw, 1.85rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-#time-zone, #used, #activity { font-size: 0.91rem; color: #3e5b4c; }
+#time-zone, #used, #current-app { font-size: 0.91rem; color: #3e5b4c; }
+.summary > div > div { min-width: 0; }
+#current-app { font-weight: 600; overflow-wrap: anywhere; }
+#activity { font-size: clamp(1.25rem, 2.2vw, 1.45rem); line-height: 1.2; margin-block: .4rem; text-wrap: balance; }
 .login { max-width: 24rem; margin-inline: auto; }
 .login > button { margin-top: 1rem; }
 label { display: block; font-weight: 650; margin-bottom: 0.3rem; }
@@ -72,9 +75,7 @@ dialog::backdrop { background: #12281ed1; }
 dialog form > p, dialog .actions { margin-block: 0.7rem; }
 @media (max-width: 39rem) {
   .masthead { padding-block: 1.15rem 0.85rem; }
-  .summary { grid-template-columns: 1fr 1fr; }
   .summary > div { padding: 0.8rem; }
-  .summary > div:last-child { grid-column: 1 / -1; border-left: 0; border-top: 1px solid #bacfc1; }
   .day { grid-template-columns: 1fr 1fr; gap: 0.55rem; }
   .day strong, .day label:last-child { grid-column: 1 / -1; }
 }
@@ -234,13 +235,17 @@ button.lighter { background: #327259; color: #fff; }
   .weekdays, .daily-calendar { column-gap: .15rem; }
   .weekdays, .calendar-day { font-size: .74rem; }
   .calendar-day { padding-inline: .08rem; }
-  .summary { grid-template-columns: minmax(0, 1fr); }
-  .summary > div + div { border-left: 0; border-top: 1px solid #bacfc1; }
-  .summary > div > div { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: .5rem; }
-  #time-zone, #used, #activity { grid-column: 1 / -1; }
   .control-group .actions button { flex: 1; }
   .restore-group #restore-button { flex-basis: 100%; }
   .switches button { flex: 1 1 100%; }
   #schedule .day { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #events { font-size: .85rem; }
+}
+@media (max-width: 51rem) {
+  .summary { grid-template-columns: minmax(0, 1fr); }
+  .summary > div + div { grid-column: 1; border-left: 0; border-top: 1px solid #bacfc1; }
+  .summary > div > div { display: flex; flex: 1; align-items: baseline; flex-wrap: wrap; column-gap: .6rem; }
+  .summary .label { margin-right: auto; }
+  #time-zone, #used, #current-app { flex-basis: 100%; }
+  #activity { margin-block: .15rem; }
 }

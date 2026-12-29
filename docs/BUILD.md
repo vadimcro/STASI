@@ -4,7 +4,7 @@ The Git tree contains source, tests, the dashboard artwork and the native overla
 
 ## Open the Git bundle
 
-The bundle preserves the main branch and annotated release tag. From the folder containing the bundle, run these commands in a terminal with Git installed. Choose a new destination folder if STASI already exists.
+The following example restores the previous release, before the child tray. Use the current source tree for v0.14.3. From the folder containing the bundle, run these commands in a terminal with Git installed. Choose a new destination folder if STASI already exists.
 
 ```text
 git clone -b main STASI-v0.13.1.bundle STASI
@@ -35,7 +35,7 @@ Use an x64 Native Tools Command Prompt for Visual Studio with the C++ toolset an
 ```bat
 if not exist dist mkdir dist
 cl.exe /nologo /std:c++17 /W4 /WX /O2 /MT /EHsc /LD native\composition_overlay.cpp /Fo:dist\composition_overlay.obj /link /OUT:dist\ScreenTimeComposition.dll d3d11.lib dcomp.lib d2d1.lib dwrite.lib dxgi.lib uuid.lib
-python -B scripts/package.py dist\STASI-v0.13.1-win-x64.zip --composition dist\ScreenTimeComposition.dll
+python -B scripts/package.py dist\STASI-v0.14.3-win-x64.zip --composition dist\ScreenTimeComposition.dll
 ```
 
 The packaged root is **STASI**. The Python runtime, its license, the renderer, the two launchers, the parent guide and the allowlisted application files travel together. Do not redistribute a copy extracted from Program Files or a live machine's data directory.
@@ -51,7 +51,7 @@ The packaged root is **STASI**. The Python runtime, its license, the renderer, t
 
 ## Before distribution
 
-1. Keep the version in `screentime/__init__.py`, the documentation and the release tag consistent. Use a tag of the form `v0.13.1`.
+1. Keep the version in `screentime/__init__.py`, the documentation and the release tag consistent. Use a tag of the form `v0.14.3`.
 2. Build from a clean checkout. Inspect the archive for private data, run the test suite and use the Windows runtime checks in CI. Test both a clean setup and an upgrade with an existing certificate on a Windows PC.
 3. Use the manual checklist on a test account with saved work and a separate parent login. Confirm local recovery, restart, dashboard access and the intended certificate identity.
 4. Distribute only the intended Windows ZIP and its checksums to parents. A hash detects a mismatch against a trusted reference. The release and Python attribution comments are unsigned.

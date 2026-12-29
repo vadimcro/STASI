@@ -13,7 +13,7 @@ Use one installation for each monitored PC. The steps below work with the Window
 ## First installation
 
 1. Sign into the monitored PC as the parent administrator.
-2. Right-click **STASI-v0.13.1-win-x64.zip**, choose **Extract All** and select a new folder under the parent account. Keep the complete extracted folder together. Do not run a command file directly from the ZIP.
+2. Right-click the downloaded **STASI-v…-win-x64.zip** file, choose **Extract All** and select a new folder under the parent account. Keep the complete extracted folder together. Do not run a command file directly from the ZIP.
 3. Open the extracted **STASI** folder. Double-click **Open STASI Admin.cmd**. Approve the Windows elevation prompt only for this trusted copy. Windows may identify the bundled Python executable in the prompt.
 4. Select the child's standard Windows account. If the list is empty, verify the child account is enabled, is a standard user and has signed into Windows at least once.
 5. Open **Weekly schedule**. Confirm the time zone. The default is Israel (Jerusalem). Set the opening time, closing time, active minutes and expiry action for each day. Use 24-hour times. The end must be later than the start on the same day. Use 24:00 for the end of the day.
@@ -44,6 +44,12 @@ For a second child PC, repeat the setup on that PC. Give its bookmark a distinct
 
 Windows Services shows **STASI Parental Controls**. The internal name **HomeScreenTimeStage** and the folder under Program Files are retained for compatibility. The app installs and runs locally even after the extracted release folder is moved to private storage.
 
+## Check the child's tray icon
+
+In the child's account, look next to the Windows clock or inside the **^** menu. Hover over the monitor with a small clock and a colored dot to see **SCREEN TIME** and the balance. Left-click for today's time, or right-click for the weekly schedule. Press Esc to close. **Request extra time** is greyed out and sends nothing.
+
+The weekly plan shows the usual time for each day. Today's screen includes adjustments from a parent. The timer pauses while the child reads the popup. You can also see the tray's last reported status under **Diagnostics** in the parent account.
+
 ## Upgrade from a test build or an older release
 
 1. Record the current dashboard URL, schedule, remaining time and active overrides. If Admin reports that usage has not been saved, resolve that warning first. Export the event log if needed. Keep the previous ZIP for recovery.
@@ -57,7 +63,7 @@ Windows Services shows **STASI Parental Controls**. The internal name **HomeScre
 - **No dashboard access** — Sign into the parent Windows account. Use **Stop and restore** for immediate local recovery. This stops the service, closes the dashboard listener, disables automatic startup and releases STASI network restrictions. It keeps settings, usage and certificates.
 - **Disable browser access only** — In **LAN dashboard**, press **Disable**. The schedule keeps running. This removes the dashboard firewall rule. A later explicit Start or Restart can re-enable the saved dashboard.
 - **Forgot the dashboard password** — In local Admin, open **LAN dashboard**, confirm the address, enter a new password and choose **Enable or update**. If protection is stopped, **Enable and start** also starts enforcement. A blank password retains the current password on an existing setup.
-- **Need the prior build** — Stop and restore, close Admin, extract the saved prior ZIP into a fresh parent folder and use that build's launcher. For v0.13.1 staging it was **Open Screen Time Test.cmd**. Confirm the child and schedule before starting. This recovers program files and does not undo schedule or usage changes.
+- **Need the prior build** — Stop and restore, close Admin, extract the saved prior ZIP into a fresh parent folder and use that build's launcher. For v0.13.1 stable it was **Open STASI Admin.cmd**. Confirm the child and schedule before starting. This recovers program files and does not undo schedule or usage changes.
 - **Retiring a PC** — Disable the LAN dashboard first, then use **Stop and restore**. Remove its specific trusted certificate on each parent device. Stopping is separate from uninstalling. This release has no automated uninstaller.
 
 Never delete a running service's folder or change system permissions to troubleshoot. Use the parent controls and Diagnostics first.

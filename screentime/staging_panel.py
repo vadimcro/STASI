@@ -14,7 +14,7 @@ import subprocess
 import time
 
 from . import APP_NAME
-from .event_log import EventLog, clear_events, combined_events, describe_error, export_log_name
+from .event_log import FOREGROUND_EVENTS_NAME, EventLog, clear_events, combined_events, describe_error, export_log_name
 from .model import DAYS, ISRAEL_ZONE, MODES, parse_minutes, parse_schedule, weekday_order
 from .service import STAGE_NAME, minute
 from .staging_windows import elevate_or_verify, standard_accounts, stop_and_disable_service
@@ -540,10 +540,13 @@ class Panel:
         from .staging_service_windows import ADMIN_ERROR_LOG, EVENT_LOG
 
         logs = [EVENT_LOG] if EventLog(EVENT_LOG).read() else []
+        apps = EVENT_LOG.with_name(FOREGROUND_EVENTS_NAME)
+        if EventLog(apps).read(month=datetime.now().strftime("%Y-%m")):
+            logs.append(apps)
         if EventLog(ADMIN_ERROR_LOG).read(month=datetime.now().strftime("%Y-%m")):
             logs.append(ADMIN_ERROR_LOG)
         if not logs:
-            message_box(self.hwnd, "No service events or Admin errors have been recorded.", TITLE, 0x40)
+            message_box(self.hwnd, "No events have been recorded.", TITLE, 0x40)
             return
         notepad = Path(os.environ["SystemRoot"]) / "System32" / "notepad.exe"
         for path in logs:
@@ -555,7 +558,7 @@ class Panel:
         today = datetime.now()
         report = combined_events(EventLog(EVENT_LOG), EventLog(ADMIN_ERROR_LOG), today)
         if not report:
-            message_box(self.hwnd, "No service events or Admin errors have been recorded.", TITLE, 0x40)
+            message_box(self.hwnd, "No events have been recorded.", TITLE, 0x40)
             return
         filename = c.create_unicode_buffer(export_log_name(today), 32768)
         form = SaveDialog(
@@ -576,7 +579,7 @@ class Panel:
         from .staging_service_windows import EVENT_LOG
 
         if self.job or message_box(
-            self.hwnd, "Permanently clear the current service events and Admin error logs?", TITLE, 0x0134,
+            self.hwnd, "Permanently clear the service, foreground app and Admin error logs?", TITLE, 0x0134,
         ) != 6:
             return
         clear_events(EVENT_LOG.parent)

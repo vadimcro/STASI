@@ -183,6 +183,34 @@ test("daily activity uses the saved week start and preserves rolling dates, amou
   }
 });
 
+test("Current Status follows the foreground app and clears stale names", async () => {
+  const {env, fields, data} = await app();
+  const render = change => env.render({...data, foreground: "RobloxPlayerBeta.exe", ...change});
+  assert.match(html, />Current Status</);
+  render({});
+  assert.equal(fields.activity.textContent, "Counting Active Time");
+  assert.equal(fields["current-app"].textContent, "Currently using: 🎮 Roblox");
+  render({state: "afk", foreground: "firefox.exe"});
+  assert.equal(fields.activity.textContent, "AFK");
+  assert.equal(fields["current-app"].textContent, "Foreground app: Firefox");
+  render({paused: true, foreground: "other-app.exe"});
+  assert.equal(fields.activity.textContent, "Timer paused");
+  assert.equal(fields["current-app"].textContent, "Currently using: other-app");
+  render({state: "outside_hours", network: "blocked"});
+  assert.match(fields.status.textContent, /Internet is cut off/);
+  render({network: "error"});
+  assert.equal(fields["status-label"].textContent, "Needs attention");
+  render({child_connected: false});
+  assert.doesNotMatch(fields["current-app"].textContent, /Roblox/);
+  render({});
+  env.fetch = async () => { throw new Error("disconnected"); };
+  await env.refresh();
+  assert.equal(fields["current-app"].textContent, "—");
+  render({});
+  env.session(false);
+  assert.equal(fields["current-app"].textContent, "—");
+});
+
 test("status strip handles normal, temporary, cutoff, alert and offline states", async () => {
   const {env, fields, data} = await app();
   const strip = fields["status-strip"];
@@ -196,6 +224,8 @@ test("status strip handles normal, temporary, cutoff, alert and offline states",
     [{stopped: true}, "warning", "Kill Switch active"],
     [{state: "outside_hours"}, "warning", "Outside allowed hours"],
     [{state: "allowance_used"}, "warning", "Daily allowance used"],
+    [{state: "outside_hours", verifying_sign_out: true}, "info", "Signing out"],
+    [{stopped: true, verifying_sign_out: true, alerts: ["Check the PC."]}, "error", "Needs attention"],
     [{stopped: true, network_error: "An error", alerts: ["Check the PC."]}, "error", "Needs attention"],
   ]) {
     env.render({...data, ...change});

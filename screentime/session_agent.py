@@ -11,6 +11,7 @@ import time
 
 from .model import Notice
 from .runtime import Overlay
+from .tray import TrayFeed
 
 
 def run(path):
@@ -26,9 +27,11 @@ def run(path):
             channel.write({"error": str(error)})
             time.sleep(1)  # Give the service time to read the initialization error.
             return
+        tray = TrayFeed()
         try:
-            _loop(channel, desktop)
+            _loop(channel, desktop, tray)
         finally:
+            tray.close()
             desktop.close()
     finally:
         channel.close()
@@ -49,7 +52,7 @@ def notify(notice, *, final=False):
         pass  # A muted or missing output device must not delay enforcement.
 
 
-def _loop(channel, desktop):
+def _loop(channel, desktop, tray=None):
     overlay = Overlay(desktop)
     sample_at = 0.0
     sent_at = None
@@ -62,23 +65,33 @@ def _loop(channel, desktop):
     sign_out_detail = None
     presented = None
     checked_identity = None
+    checked_tray = None
+    protection = {}
     checks = None
     while True:
         desktop.pump()
+        if tray is not None:
+            tray.locked = desktop.locked
         now = time.monotonic()
         if sign_out_detail is None:
             overlay.tick(now, state)
         if sent_at is not None:
             packet = channel.read()
             if packet is not None:
+                if tray is not None and packet.get("tray"):
+                    tray.update(packet, now)
                 identity = packet.get("check_identity")
                 if identity is not None and identity != checked_identity:
                     checked_identity = identity
                     try:
                         from .protection_check_windows import desktop_checks
-                        checks = desktop_checks(identity)
+                        protection = desktop_checks(identity)
                     except (OSError, ImportError, ValueError):
-                        checks = {"Desktop protection": "Not verified"}
+                        protection = {"Desktop protection": "Not verified"}
+                    checks = protection
+                if tray is not None and tray.status and (checks is not None or tray.status != checked_tray):
+                    checked_tray = tray.status
+                    checks = protection | {"Child tray": checked_tray}
                 state = packet["state"]
                 if target and not packet["target"]:
                     desktop.hide()

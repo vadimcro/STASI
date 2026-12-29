@@ -40,6 +40,10 @@ class Process(c.Structure):
     _fields_ = [("handle", w.HANDLE), ("thread", w.HANDLE), ("pid", w.DWORD), ("tid", w.DWORD)]
 
 
+class SessionInfo(c.Structure):
+    _fields_ = [("session", w.DWORD), ("station", w.LPWSTR), ("state", c.c_int)]
+
+
 class TokenStatistics(c.Structure):
     _fields_ = [
         ("token_id", c.c_uint64), ("logon_id", c.c_uint64), ("expires", c.c_int64),
@@ -69,6 +73,8 @@ active_session = bind(KERNEL, "WTSGetActiveConsoleSessionId", w.DWORD)
 user_token = bind(WTS, "WTSQueryUserToken", w.BOOL, w.DWORD, c.POINTER(w.HANDLE))
 logoff_session = bind(WTS, "WTSLogoffSession", w.BOOL, w.HANDLE, w.DWORD, w.BOOL)
 free_sessions = bind(WTS, "WTSFreeMemory", None, w.LPVOID)
+enumerate_sessions = bind(WTS, "WTSEnumerateSessionsW", w.BOOL, w.HANDLE, w.DWORD, w.DWORD,
+                          c.POINTER(c.POINTER(SessionInfo)), c.POINTER(w.DWORD))
 query_session = bind(WTS, "WTSQuerySessionInformationW", w.BOOL,
                      w.HANDLE, w.DWORD, c.c_int, c.POINTER(w.LPVOID), c.POINTER(w.DWORD))
 token_info = bind(
@@ -108,6 +114,20 @@ def logon_id(token):
     if not token_info(token, 10, c.byref(stats), c.sizeof(stats), c.byref(size)):
         raise c.WinError(c.get_last_error())
     return stats.logon_id
+
+
+def session_exists(session):
+    """Cross-check a failed token query, including disconnected and locked sessions."""
+    entries, count = c.POINTER(SessionInfo)(), w.DWORD()
+    if not enumerate_sessions(None, 0, 1, c.byref(entries), c.byref(count)):
+        raise c.WinError(c.get_last_error())
+    try:
+        if not entries or not count.value:
+            raise OSError("Windows returned an empty session list.")
+        return any(entries[i].session == session for i in range(count.value))
+    finally:
+        if entries:
+            free_sessions(entries)
 
 
 def session_logon(session, child):
@@ -275,7 +295,9 @@ class SessionAgent:
         if self.channel:
             self.channel.close()
         if self.process.handle:
-            if self.running():
+            # A closed pipe lets the child remove its shell icon on normal stops.
+            # Keep a hard bound if the desktop or Explorer is unresponsive.
+            if wait(self.process.handle, 500 if self.connected else 0) == 258:
                 terminate(self.process.handle, 0)
             close_handle(self.process.handle)
             self.process.handle = None

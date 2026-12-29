@@ -7,6 +7,7 @@ import ctypes as c
 from ctypes import wintypes as w
 from pathlib import PureWindowsPath
 import math
+import os
 import re
 import time
 
@@ -353,6 +354,10 @@ class Desktop:
         window, pid = self._target()
         if self.locked:
             return Signals()
+        if pid == os.getpid():
+            # Reading the tray is exempt. This helper must never become the
+            # game the service waits for the child to close during save grace.
+            return Signals(foreground="STASI", window=window, exempt=True)
         excepted = self.name.lower() in EXEMPT
         return Signals(
             foreground=self.name, window=window, pid=pid, keyboard_at=self.key_at,

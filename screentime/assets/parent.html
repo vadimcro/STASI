@@ -25,7 +25,7 @@
       <section class="overview" aria-label="Current status">
        <div class="summary">
         <div><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8.75"/><path d="M9 1.5h6M12 9v5h4"/></svg><div><p class="label">Active time left</p><output id="remaining">—</output><p id="used">—</p></div></div>
-        <div><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5"/><ellipse cx="12" cy="12" rx="4.5" ry="10.5"/><path d="M1.5 12h21"/></svg><div><p class="label">Internet</p><p class="value" id="network">—</p><p id="activity">—</p></div></div>
+        <div class="current-status"><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4M5 10h3l2-4 3 8 2-4h4"/></svg><div><p class="label">Current Status</p><p class="value" id="activity">—</p><p id="current-app">—</p></div></div>
         <div><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="18" rx="2.5"/><path d="M6 1.5v5m12-5v5M2 10h20"/></svg><div><p class="label">Local date</p><p class="value" id="local-date">—</p><p id="time-zone">—</p></div></div>
        </div>
        <div id="status-strip" role="status" aria-atomic="true" hidden>
@@ -102,7 +102,8 @@
       </details>
       <details id="event-log" class="surface accordion">
         <summary><h2>Event log</h2><span class="chevron" aria-hidden="true"></span></summary>
-        <div class="actions form-end"><button id="load-events" title="Load the most recent service events and Admin errors." type="button" class="quiet">Refresh events</button><button id="export-events" title="Save the retained event log as a searchable text file." type="button" class="lighter">Download log</button></div>
+        <div class="actions form-end"><button id="load-events" title="Load the latest service events, app changes and Admin errors." type="button" class="quiet">Refresh events</button><button id="export-events" title="Save the retained event log as a searchable text file." type="button" class="lighter">Download log</button></div>
+        <p class="report-muted">App entries show when a program came to the foreground. Check Usage statistics for counted time.</p>
         <p id="events-message" role="status"></p>
         <pre id="events" hidden></pre>
       </details>

@@ -68,7 +68,7 @@ def package(output, runtime, composition):
             archive.write(ROOT / "screentime" / relative, "STASI/screentime/" + relative)
         for name in INSTALLED_LAUNCHERS:
             archive.writestr("STASI/" + name, windows_text((ROOT / name).read_text(encoding="ascii")))
-        for name in ("README.md", *GUIDES, "docs/RELEASE-CHECKS.txt", "docs/BUILD.md"):
+        for name in ("README.md", "CHANGELOG.md", *GUIDES, "docs/RELEASE-CHECKS.txt", "docs/BUILD.md"):
             archive.write(ROOT / name, "STASI/" + name)
         archive.writestr("STASI/START HERE.txt", parent_guide())
         archive.write(composition, "STASI/screentime/" + RENDERER)

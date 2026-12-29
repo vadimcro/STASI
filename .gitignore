@@ -52,6 +52,7 @@ data/
 **/target.json
 screen-time-log-*.txt
 events.txt
+foreground-events.txt
 admin-errors.txt
 meter-readings*.txt
 

@@ -52,13 +52,26 @@ class SignOutAttempt:
     retry_at: float = 0
     failed: bool = False
     needs_warning: bool = False
+    verify_by: float = 0
+    uncertain: bool = False
 
     def requested(self, now, accepted):
         self.count += 1
         self.check_at = now + 1
         self.retry_at = now + (10 if accepted else 5)
+        self.verify_by = now + 15
+        self.uncertain = False
+
+    def inconclusive(self, now):
+        self.uncertain = True
+        if now < self.verify_by:
+            self.check_at = min(now + 2, self.verify_by)
+            return False
+        self.check_at = now + 5
+        return True
 
     def check(self, now, current_logon):
+        self.uncertain = False
         self.check_at = now + 2
         if current_logon != self.logon:
             return "complete"

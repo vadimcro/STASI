@@ -42,7 +42,7 @@ class ReleaseTests(unittest.TestCase):
                 package.package(output, runtime, renderer)
             with ZipFile(output) as archive:
                 expected = {
-                    *INSTALLED_LAUNCHERS, "README.md", "START HERE.txt", "docs/INSTALL.md",
+                    *INSTALLED_LAUNCHERS, "README.md", "CHANGELOG.md", "START HERE.txt", "docs/INSTALL.md",
                     "docs/HTTPS.md", "docs/BUILD.md", "docs/RELEASE-CHECKS.txt",
                     *(f"runtime/{name}" for name in RUNTIME_FILES),
                     *(f"screentime/{name}" for name in (*APP_FILES, RENDERER)),

@@ -14,7 +14,8 @@ MODULES = (
     "dashboard_setup_windows", "dashboard_tls", "enforcement", "event_log", "filter_windows",
     "lan_dashboard", "model", "parent_controls", "protection_check_windows", "recovery_windows",
     "release", "reliability", "runtime", "service", "session_agent", "session_windows", "staging",
-    "staging_panel", "staging_service_windows", "staging_windows", "storage", "windows",
+    "staging_panel", "staging_service_windows", "staging_windows", "storage", "tray", "tray_panel",
+    "tray_art", "tray_windows", "windows",
 )
 ASSETS = ("parent.html", "parent.css", "parent.js", "logo.png", "splash.json")
 APP_FILES = tuple(f"{name}.py" for name in MODULES) + tuple(f"assets/{name}" for name in ASSETS)

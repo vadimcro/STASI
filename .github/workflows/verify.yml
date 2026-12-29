@@ -75,7 +75,7 @@ jobs:
           try {
               & ./runtime/python.exe -I -B -m screentime.service --help
               if ($LASTEXITCODE -ne 0) { throw "Portable runtime smoke check failed" }
-              & ./runtime/python.exe -B -c "from pathlib import Path; from screentime.release import verify_bundle; verify_bundle(Path.cwd()); import screentime.windows, screentime.lan_dashboard, screentime.staging_panel, screentime.staging_service_windows, screentime.session_agent, screentime.protection_check_windows; from screentime.dashboard_tls import issue_identity; issue_identity('192.168.1.50')"
+              & ./runtime/python.exe -B -c "from pathlib import Path; from screentime.release import verify_bundle; verify_bundle(Path.cwd()); import screentime.windows, screentime.tray_windows, screentime.lan_dashboard, screentime.staging_panel, screentime.staging_service_windows, screentime.session_agent, screentime.protection_check_windows; from screentime.dashboard_tls import issue_identity; issue_identity('192.168.1.50')"
               if ($LASTEXITCODE -ne 0) { throw "Portable Win32 bindings failed to load" }
               & ./runtime/python.exe -B -c "from ctypes import WinDLL; dll = WinDLL(r'.\screentime\ScreenTimeComposition.dll'); dll.ScreenTimeCompositionCreate; dll.ScreenTimeCompositionDrawStatus; dll.ScreenTimeCompositionClose"
               if ($LASTEXITCODE -ne 0) { throw "Portable DirectComposition renderer failed to load" }

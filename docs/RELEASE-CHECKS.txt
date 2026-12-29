@@ -1,4 +1,4 @@
-STASI v0.13.1  |  Windows x64 release checklist
+STASI v0.14.3  |  Windows x64 release checklist
 
 Test on one PC first. No PowerShell commands are needed.
 Save work in the child's account before any test that could sign it out.
@@ -11,7 +11,7 @@ This releases the service's network rules and stops automatic startup.
 [ ] Sign in as Admin. Close the old Admin panel. Extract the entire new ZIP
     into a fresh folder under Admin's account. Open STASI and
     double-click "Open STASI Admin.cmd". Approve Windows elevation.
-[ ] Confirm STASI v0.13.1 appears once in the title bar. Open it again. Only one
+[ ] Confirm STASI v0.14.3 appears once in the title bar. Open it again. Only one
     Admin window should remain. Select the child's display name, e.g. Alex.
 [ ] Check Weekly schedule and LAN dashboard. The local editor, Save, password
     controls, Export certificate and Stop and restore should still be present.
@@ -25,13 +25,53 @@ This releases the service's network rules and stops automatic startup.
     pressing Enable again. Stop if you see an unexpected certificate warning.
     A first installation needs LAN dashboard setup as described in README.md.
 
+CHILD TRAY CHECKS
+
+[ ] In the child's account, find the monitor icon near the Windows clock or
+    inside the ^ menu. There should be only one icon. Hover to see the time.
+    Confirm SCREEN TIME appears on hover and on both popup views.
+[ ] In Settings > Personalization > Colors, record the original settings.
+    Switch Windows mode between Dark and Light, including while idle.
+    Expect a white outline on dark and dark grey on light within 15 seconds.
+    Changing only app mode should leave the tray outline alone. The popup
+    header stays white with a dark outline. Restore the original settings.
+[ ] At normal and enlarged display scaling, check both icons for smooth
+    edges and clear hands. Open the popup with a mouse. Both bottom buttons
+    should have clean rounded corners, equal height and no inset rectangle.
+    Press Tab twice to check the rounded focus cue on Close and Weekly
+    schedule. Click Weekly schedule and check that the cue disappears.
+[ ] Left-click the icon. Compare the time remaining and hours with the parent
+    dashboard. Keep the popup in front for 15 seconds. Time should pause.
+    Close with Esc, the X and a click outside. Return to a game and check
+    that the timer resumes and the hover text updates.
+[ ] Right-click the icon for Weekly schedule. All seven days must fit.
+    Check the highlighted day, hours, time and action. Israel starts Sunday.
+    Go back to today. Request extra time stays grey and does nothing on
+    both screens, including with Tab and Enter.
+[ ] Leave the panel open. Add two minutes from a parent device. Today's
+    allowance and balance should increase, while the week stays the same.
+    Subtract the same amount. Save a change to tomorrow's hours and check
+    that the week updates without reopening. Restore the original hours.
+[ ] Check for a green dot while counting and grey while idle, away from
+    the warning thresholds. Lift Restrictions and check for a blue dot.
+    Resume as Scheduled. Look for yellow at ten minutes, orange
+    at five and red on cutoff. The tray should work while Internet is cut.
+[ ] Save work. Switch accounts and back. Confirm no child icon appears for
+    Admin. Restart Windows Explorer in Task Manager or restart Windows.
+    Look for a single working icon again. If missing, record the Child tray
+    line in Admin > Diagnostics and any related errors in the event log.
+
 2. DASHBOARD AND MINUTES
 
-[ ] Confirm the browser title and heading read STASI v0.13.1. The logo
+[ ] Confirm the browser title and heading read STASI v0.14.3. The logo
     should grow to 110%, settle smoothly to 100% without a second bounce
     and hold still for one second. Reduced motion can show a still image.
-    In Android portrait, check the stopwatch and globe are round, the
-    calendar fits and the controls need no sideways scrolling.
+    In Android portrait, check the stopwatch, monitor and calendar keep
+    their proportions and the controls need no sideways scrolling.
+[ ] Switch between Roblox and Firefox. Allow a few seconds after each switch.
+    Check Current Status shows the timer state and the right app name.
+    After 30 seconds without input, expect AFK and Foreground app.
+    Lock Windows and check that the last app disappears. Unlock to resume.
 [ ] Confirm the eye hides the password after three seconds. Sign in, check
     the child's name, then check that the three expandable sections start shut.
 [ ] Look at the status strip under the three readings. Check that it matches
@@ -80,6 +120,12 @@ This releases the service's network rules and stops automatic startup.
 [ ] With the child active again, press Kill Switch and let it run to zero.
     Only the child should sign out. Sign back in as the child. Expect the
     reason and a full 60-second countdown. Choose Resume as Scheduled.
+[ ] With work saved, set today's hours to exclude the current time. Let
+    the child sign out, then sign in again immediately. A brief session
+    lookup failure should stay in the log without a red dashboard alert.
+    Expect a new login in the log and a fresh one-minute warning. Choose
+    Lift Restrictions, verify the warning clears and Internet returns,
+    then restore today's hours before selecting Resume as Scheduled.
 [ ] Restart the PC with protection running. Sign directly into the child
     account. Confirm the dashboard, today's used time and enforcement return
     without opening Admin or approving another Windows prompt.
@@ -98,6 +144,8 @@ This releases the service's network rules and stops automatic startup.
     idle time and grants with the test. Wait for an update if needed.
     Download log on the dashboard and Export log in Admin. Search each
     saved file for the Kill Switch, countdown and Windows sign-out events.
+    Check both exports for RobloxPlayerBeta.exe and firefox.exe at the
+    local times you switched. Polling alone should add no duplicate entries.
     Keep both exports. Do not clear the logs during this test.
 [ ] Restore today's original weekly settings. Use Resume as Scheduled to
     clear any remaining override. Weekly edits preserve same-day adjustments.

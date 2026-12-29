@@ -8,7 +8,7 @@ const modes = [
   ["sign_out", "Sign out after warning"],
 ];
 const activityLabels = {
-  active: "Counting active time", afk: "AFK", exempt: "Exempt app", gpu_idle: "Foreground GPU idle",
+  active: "Counting Active Time", afk: "AFK", exempt: "Exempt app", gpu_idle: "Foreground GPU idle",
   signal_unavailable: "Activity signal unavailable", allowance_used: "Daily allowance used",
   outside_hours: "Outside allowed hours", parent_access: "Parent override active",
 };
@@ -57,6 +57,8 @@ function session(enabled) {
     if (el("confirm").open) el("confirm").close();
     if (el("password-dialog").open) el("password-dialog").close();
     el("title").textContent = "Parent dashboard";
+    el("current-app").textContent = "—";
+    el("activity").textContent = "—";
     el("event-log").open = false;
     eventsVersion += 1;
     el("events").textContent = "";
@@ -217,19 +219,22 @@ function showStatus(tone, label, detail) {
 
 function renderStatus(data) {
   const issues = [data.network_error, ...(data.alerts || [])].filter(Boolean);
-  if (issues.length) return showStatus("error", "Needs attention", issues.join(" "));
+  if (data.network === "error" && !data.network_error) issues.push("Windows could not apply the Internet rule.");
+  const cutoff = data.network === "blocked" ? "Internet is cut off. " : "";
+  if (issues.length) return showStatus("error", "Needs attention", cutoff + issues.join(" "));
+  if (data.verifying_sign_out) return showStatus("info", "Signing out", cutoff + "Checking whether the child’s Windows session has ended.");
   if (data.stopped) return showStatus("warning", "Kill Switch active",
-    data.sign_out_status || "Choose Resume as Scheduled to return to the weekly schedule.");
+    cutoff + (data.sign_out_status || "Choose Resume as Scheduled to return to the weekly schedule."));
   if (data.restore_until) return showStatus("info", "Temporary access",
     data.stop_after_restore ? "The Kill Switch resumes afterward if it’s still today."
       : "Previous restrictions return when this period ends.");
   if (data.paused) return showStatus("info", "Restrictions lifted", "The schedule resumes at local midnight.");
   if (data.network === "save_grace") return showStatus("warning", "Time to save", "Internet will pause after the save period or when the app closes.");
   if (data.state === "outside_hours") return showStatus("warning", "Outside allowed hours",
-    data.sign_out_status || "The weekly schedule restricts access right now.");
+    cutoff + (data.sign_out_status || "The weekly schedule restricts access right now."));
   if (data.state === "allowance_used" || data.network === "blocked") return showStatus("warning",
     data.state === "allowance_used" ? "Daily allowance used" : "Internet paused",
-    data.sign_out_status || "Use Restore Access for a temporary extension.");
+    cutoff + (data.sign_out_status || "Use Restore Access for a temporary extension."));
   const today = data.schedule[weekdayIndex(data.date)];
   const hours = today ? `Today’s hours are ${timeField(today.start)}–${timeField(today.end)}.` : "";
   if (data.child_connected === false) return showStatus("info", "Waiting for the child’s desktop", hours);
@@ -246,10 +251,12 @@ function render(data) {
   el("used").textContent = `${duration(data.used)} used today`;
   el("local-date").textContent = data.date;
   el("time-zone").textContent = data.time_zone;
-  const networks = {available: "Available", blocked: "Cut off", save_grace: "Save grace", error: "Windows rule error"};
-  el("network").textContent = networks[data.network] || "—";
   const access = data.stopped ? "Stopped by parent" : data.paused || data.restore_until ? "Timer paused" : null;
   el("activity").textContent = access || (data.child_connected ? activityLabels[data.state] : "Child session unavailable") || "—";
+  const app = data.child_connected && data.foreground;
+  const description = data.state === "afk" ? "Foreground app" : "Currently using";
+  const icon = app && Object.hasOwn(games, app.toLowerCase()) ? "🎮 " : "";
+  el("current-app").textContent = app ? `${description}: ${icon}${friendlyApp(app)}` : "No foreground app";
   renderStatus(data);
   renderSchedule(data);
   if (zoneChanged) loadStats();
@@ -259,9 +266,14 @@ async function refresh() {
   if (!signedIn || refreshing) return;
   refreshing = true;
   try {
-    render(await request("/api/status"));
+    const data = await request("/api/status");
+    if (signedIn) render(data);
   } catch (error) {
-    if (signedIn) showStatus("error", "Unable to update", "Showing the last known status. Reconnecting…");
+    if (signedIn) {
+      el("current-app").textContent = "—";
+      el("activity").textContent = "Unavailable";
+      showStatus("error", "Unable to update", "Showing the last known balance. Reconnecting…");
+    }
   } finally {
     refreshing = false;
   }
@@ -511,9 +523,14 @@ for (const eventName of ["pointerdown", "keydown", "wheel"]) {
 
 const dayFormat = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"});
 const fullDayFormat = new Intl.DateTimeFormat(undefined, {weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC"});
-const appLabels = {
+const games = {
   "robloxplayerbeta.exe": "Roblox", "robloxplayer.exe": "Roblox",
-  "minecraft.windows.exe": "Minecraft", "minecraftlauncher.exe": "Minecraft Launcher",
+  "minecraft.windows.exe": "Minecraft", "minecraft.exe": "Minecraft",
+  "geometrydash.exe": "Geometry Dash", "rainbowsix.exe": "Rainbow Six Siege",
+  "rainbowsix_vulkan.exe": "Rainbow Six Siege", "rainbowsix_dx11.exe": "Rainbow Six Siege",
+};
+const appLabels = {
+  ...games, "minecraftlauncher.exe": "Minecraft Launcher", "explorer.exe": "Windows Explorer",
   "firefox.exe": "Firefox", "discord.exe": "Discord", "whatsapp.exe": "WhatsApp",
   "steam.exe": "Steam", "spotify.exe": "Spotify", "vlc.exe": "VLC",
 };

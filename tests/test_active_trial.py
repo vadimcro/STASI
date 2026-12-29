@@ -19,6 +19,7 @@ from screentime.model import Day, Meter, SAVE_GRACE, Signals
 from screentime.parent_controls import resume_parent_controls
 from screentime.session_agent import _loop, grace_detail
 from screentime.staging import ACTIVE_TEST_LIMIT, BLOCK_PERIOD, ActiveTest
+from screentime.tray import TrayFeed, child_view
 from screentime.storage import read_state, write_json, write_state, write_weekly_settings
 
 WALL = datetime(2026, 12, 15, 12)
@@ -57,6 +58,28 @@ class ActiveTestCases(unittest.TestCase):
 
 
 class SessionAgentTests(unittest.TestCase):
+    def test_broken_tray_cannot_suppress_a_warning_or_send_a_parent_action(self):
+        desktop = Mock(locked=False)
+        desktop.sample.return_value = Signals(window=11, pid=42)
+        desktop.pump.side_effect = [None, None, StopIteration]
+        channel = Mock()
+        channel.read.return_value = {
+            "state": "active", "target": None, "notice": None, "tray": {"incomplete": True},
+            "sign_out_deadline": 35, "sign_out_reason": "parent", "grace_deadline": None,
+        }
+        tray = TrayFeed()
+        with patch("screentime.session_agent.notify"), patch(
+            "screentime.session_agent.time.monotonic", side_effect=[10, 11],
+        ), patch("screentime.session_agent.time.sleep"):
+            with self.assertRaises(StopIteration):
+                _loop(channel, desktop, tray)
+        self.assertTrue(tray.status.startswith("Unavailable"))
+        desktop.show.assert_called_once()
+        reply, = channel.write.call_args.args
+        self.assertEqual(set(reply), {"signals", "closed", "presented", "checks"})
+        self.assertEqual(reply["checks"]["Child tray"], tray.status)
+        self.assertEqual(reply["presented"], "A parent ended this session")
+
     def test_curfew_reason_is_visible_on_the_sign_out_countdown(self):
         desktop = Mock()
         desktop.sample.return_value = Signals(window=11, pid=42)
@@ -114,7 +137,8 @@ class IntegratedTrialCases(unittest.TestCase):
         self.enterContext(patch.dict("sys.modules", {
             "screentime.clock_windows": SimpleNamespace(ScheduleClock=lambda _: SimpleNamespace(now=lambda: self.wall, at=lambda _: self.wall)),
             "screentime.filter_windows": SimpleNamespace(ConnectionBlock=Filter),
-            "screentime.session_windows": SimpleNamespace(session_logon=lambda session, sid: None),
+            "screentime.session_windows": SimpleNamespace(session_logon=lambda session, sid: None,
+                                                        session_exists=lambda session: True),
         }))
         self.enterContext(patch.multiple(
             service, CONFIG=self.config, STATE=state, WEEKLY_STATE=self.weekly_state,
@@ -332,6 +356,105 @@ class IntegratedTrialCases(unittest.TestCase):
         self.frame(renewed, 14, connected=False)
         self.assertEqual(renewed.parent.snapshot["remaining"], 120)
 
+    def test_child_tray_follows_balance_overrides_and_saved_schedule_without_lan(self):
+        app = self.start(weekly=(Day(480, 1260, 20, "network_only"),) * 7)
+        self.assertIsNone(app.dashboard)
+        self.frame(app, 10)
+        self.assertEqual(self.frame(app, 11)["tray"]["remaining"], 900)
+        idle = Signals(window=11, pid=42, gpu=8)
+        for now, adjustment, expected in ((12, 4, 1140), (15, -9, 600), (18, -5, 300)):
+            self.parent_action(app, now, "adjust", adjustment)
+            packet = self.frame(app, now + 1, idle)
+            self.assertEqual(packet["tray"]["remaining"], expected)
+            self.assertEqual(packet["tray"]["remaining"], app.parent.snapshot["remaining"])
+            self.assertEqual(packet["tray"]["allowance"], app.parent.snapshot["allowance_seconds"])
+            self.assertEqual(child_view(packet, now + 1).schedule[2], "20m")
+        self.parent_action(app, 20, "pause")
+        self.assertEqual(child_view(self.frame(app, 21), 21).status, "Free until midnight")
+        self.parent_action(app, 22, "resume")
+        self.parent_action(app, 23, "restore", 5)
+        self.assertEqual(child_view(self.frame(app, 24), 24).status, "Access for 00:04:59")
+        prefs = self.weekly_state.with_name(service.WEEKLY_SETTINGS_NAME)
+        changed = (Day(600, 1200, 60, "sign_out"),) * 7
+        write_weekly_settings(prefs, CHILD, changed, "Israel Standard Time")
+        view = child_view(self.frame(app, 25), 25)
+        self.assertEqual(view.week[0][0], "Sunday")
+        self.assertEqual(view.schedule, ("Tuesday", "10:00 – 20:00", "1h", "Sign out"))
+        self.wall += timedelta(days=1)
+        self.assertEqual(child_view(self.frame(app, 26), 26).today, "Wednesday")
+
+    def test_view_is_weekly_child_only_and_fits_in_the_protected_pipe(self):
+        app = self.start(weekly=(Day(0, 1440, 1440, "network_then_sign_out"),) * 7)
+        app.child_name = "🎮" * 128
+        packet = self.frame(app, 10)
+        self.assertEqual(set(packet["tray"]), {
+            "name", "today", "remaining", "used", "allowance", "curfew_in", "network",
+            "paused", "stopped", "restore_in", "week",
+        })
+        self.assertEqual(len(packet["tray"]["name"]), 32)
+        self.assertNotIn(CHILD, json.dumps(packet))
+        packet["check_identity"] = "a" * 16
+        packet["notice"] = {"title": "Word " * 20, "detail": "Save now. " * 18}
+        self.assertLess(len(json.dumps(packet, separators=(",", ":")).encode()), 4096)
+        self.assertNotIn("tray", self.frame(app, 11, connected=False))
+        self.assertNotIn("tray", self.frame(self.start(), 12))
+
+    def test_foreground_switches_are_separate_from_counted_time_and_clear_on_disconnect(self):
+        app = self.start(weekly=SCHEDULE)
+        app.agent = SimpleNamespace(logon=7, process=SimpleNamespace(pid=42))
+        game = Signals(window=10, pid=42, foreground="RobloxPlayerBeta.exe")
+        self.frame(app, 10, game)
+        self.assertEqual(app.parent.snapshot["foreground"], "RobloxPlayerBeta.exe")
+        self.assertEqual(app.parent.snapshot["state"], "afk")
+        self.frame(app, 11, Signals(window=12, pid=43, foreground="robloxplayerbeta.exe"))
+        self.frame(app, 12, Signals(window=200, foreground="STASI", exempt=True))
+        self.assertEqual(app.parent.snapshot["foreground"], "")
+        self.frame(app, 13, game)
+        self.wall += timedelta(seconds=4)
+        self.frame(app, 14, Signals(window=15, pid=15, foreground=r"C:\Private\firefox.exe"))
+        self.assertEqual(app.parent.snapshot["foreground"], "firefox.exe")
+        self.frame(app, 15, Signals())
+        self.assertEqual(app.parent.snapshot["foreground"], "")
+        self.wall += timedelta(seconds=2)
+        self.frame(app, 16, game)
+        self.frame(app, 17, connected=False)
+        self.assertEqual(app.parent.snapshot["foreground"], "")
+        self.assertEqual(app.parent.snapshot["used"], 299)
+        entries = app.app_events.read()
+        self.assertEqual(entries.count("Foreground app"), 3)
+        self.assertEqual(entries.count("RobloxPlayerBeta.exe"), 2)
+        self.assertIn("12:00:04  Foreground app · firefox.exe", entries)
+        self.assertNotIn("Private", entries)
+        self.assertNotIn("STASI", entries)
+        app.agent.logon = 8
+        self.frame(app, 18, game)
+        self.assertEqual(app.app_events.read().count("RobloxPlayerBeta.exe"), 3)
+
+    def test_failed_foreground_log_write_does_not_interrupt_enforcement(self):
+        app = self.start(weekly=SCHEDULE)
+        game = Signals(window=10, pid=42, foreground="game.exe", keyboard_at=10, gpu=1)
+        with patch.object(app.app_events, "write", side_effect=PermissionError()) as write:
+            self.frame(app, 10, game)
+            self.frame(app, 11, game)
+            write.assert_called_once()
+        self.assertEqual(app.parent.snapshot["state"], "allowance_used")
+        self.assertTrue(app.parent.snapshot["alerts"])
+        self.frame(app, 15, game)
+        self.assertFalse(app.parent.snapshot["alerts"])
+        self.assertIn("game.exe", app.app_events.read())
+
+    def test_child_view_does_not_replace_a_game_in_save_grace(self):
+        app = self.start(weekly=SCHEDULE)
+        self.frame(app, 10)
+        self.frame(app, 11)
+        popup = Signals(window=200, foreground="STASI", exempt=True)
+        packet = self.frame(app, 12, popup)
+        self.assertEqual(packet["target"], (11, 42))
+        self.assertEqual(child_view(packet, 12).internet, "Save now")
+        packet = self.frame(app, 13, popup, closed=[11, 42])
+        self.assertEqual(child_view(packet, 13).internet, "Paused")
+        self.assertTrue(app.block.active)
+
     def test_parent_grant_and_pause_emit_distinct_timed_notices_to_the_current_logon(self):
         app = self.start(weekly=(Day(0, 1440, 20, "network_only"),) * 7)
         app.agent = SimpleNamespace(logon=1, session=7, process=SimpleNamespace(pid=42))
@@ -409,6 +532,7 @@ class IntegratedTrialCases(unittest.TestCase):
         self.assertEqual(due - 11, 25)
         self.assertEqual(packet["sign_out_deadline"], due)
         self.assertEqual(packet["sign_out_reason"], "parent")
+        self.assertEqual(child_view(packet, 11).status, "Sign-out in 00:25")
         for now in range(12, due):
             self.frame(app, now)
         stop_child.assert_not_called()
@@ -497,6 +621,80 @@ class IntegratedTrialCases(unittest.TestCase):
             self.assertFalse(restarted.block.active)
             self.assertFalse(restarted.parent.snapshot["stopped"])
 
+    def start_curfew_sign_out(self):
+        self.wall = WALL.replace(hour=7, minute=3, second=18)
+        app = self.start(weekly=(Day(480, 1260, 120, "network_only"),) * 7)
+        app.agent = SimpleNamespace(logon=9, session=7, process=SimpleNamespace(pid=42),
+                                    request_logoff=Mock(return_value=True))
+        for now in range(10, 71):
+            self.frame(app, now)
+        app.agent.request_logoff.assert_called_once_with(CHILD)
+        self.assertTrue(app.block.active)
+        self.assertTrue(app.parent.snapshot["verifying_sign_out"])
+        return app
+
+    def test_curfew_token_missing_quick_relogin_and_pause_until_midnight(self):
+        app = self.start_curfew_sign_out()
+        missing = FileNotFoundError()
+        missing.winerror = 2
+        with patch("screentime.session_windows.session_logon", side_effect=missing), patch(
+            "screentime.session_windows.session_exists", return_value=True,
+        ) as exists:
+            for now in (74, 76, 78, 80):
+                self.frame(app, now, connected=False)
+                self.assertFalse(app.parent.snapshot["alerts"])
+            exists.assert_called_with(7)
+            app.agent.logon = 10  # Windows may reuse the numeric session ID.
+            returned = self.frame(app, 81)
+            self.assertEqual(returned["sign_out_deadline"], 81 + SIGN_OUT_WARNING)
+            self.assertFalse(app.parent.snapshot["verifying_sign_out"])
+            self.assertIsNone(app.sign_out_attempt)
+            for now in range(82, 94):
+                self.frame(app, now)
+            self.parent_action(app, 94, "pause")
+            self.assertTrue(app.parent.snapshot["paused"])
+            self.assertFalse(app.block.active)
+            self.assertIsNone(self.frame(app, 142)["sign_out_deadline"])
+            app.agent.request_logoff.assert_called_once_with(CHILD)
+        log = app.events.read()
+        self.assertEqual(log.count("verification pending"), 1)
+        self.assertIn("WinError 2", log)
+        self.assertIn("Previous retries cancelled", log)
+        self.assertEqual(log.count("New child login detected"), 1)
+        self.assertEqual(log.count("Final sign-out countdown queued. Outside allowed hours."), 2)
+        self.assertNotIn("Retrying sign-out for the same", log)
+        self.assertNotIn("Windows confirmed", log)
+
+    def test_missing_token_and_independently_absent_session_confirm_sign_out(self):
+        app = self.start_curfew_sign_out()
+        with patch("screentime.session_windows.session_logon", side_effect=FileNotFoundError()), patch(
+            "screentime.session_windows.session_exists", return_value=False,
+        ) as exists:
+            self.frame(app, 71, connected=False)
+            exists.assert_called_once_with(7)
+        self.assertFalse(app.parent.snapshot["alerts"])
+        self.assertFalse(app.parent.snapshot["verifying_sign_out"])
+        self.assertIn("Windows confirmed", app.events.read())
+        self.assertIsNone(app.sign_out_attempt)
+
+    def test_verification_timeout_is_bounded_and_recovers_without_another_logoff(self):
+        app = self.start_curfew_sign_out()
+        with patch("screentime.session_windows.session_logon", side_effect=FileNotFoundError()), patch(
+            "screentime.session_windows.session_exists", side_effect=PermissionError(),
+        ):
+            for now in range(71, 85):
+                self.frame(app, now, connected=False)
+                self.assertFalse(app.parent.snapshot["alerts"])
+            for now in range(85, 91):
+                self.frame(app, now, connected=False)
+                self.assertIn("15 seconds", app.parent.snapshot["alerts"][0])
+        self.assertEqual(app.events.read().count("could not confirm sign-out"), 1)
+        self.assertNotIn("Windows confirmed", app.events.read())
+        self.frame(app, 95, connected=False)
+        self.assertFalse(app.parent.snapshot["alerts"])
+        self.assertIsNone(app.sign_out_attempt)
+        app.agent.request_logoff.assert_called_once_with(CHILD)
+
     def test_sign_out_errors_and_unconfirmed_success_are_bounded(self):
         for response in (OSError("Windows rejected sign-out"), True, False):
             with self.subTest(response=response):
@@ -509,6 +707,7 @@ class IntegratedTrialCases(unittest.TestCase):
                     for now in range(10, 270):
                         self.frame(app, now)
                 self.assertEqual(request.call_count, 3)
+                self.assertIn("Retrying sign-out for the same child login", app.events.read())
                 self.assertIn("three attempts", app.parent.snapshot["alerts"][0])
                 self.parent_action(app, 271, "adjust", 5)
                 self.assertFalse(app.parent.snapshot["alerts"])
@@ -630,6 +829,25 @@ class IntegratedTrialCases(unittest.TestCase):
 
 
 class EventLogCases(unittest.TestCase):
+    def test_export_combines_local_app_changes_in_order_and_clear_covers_all_logs(self):
+        with TemporaryDirectory() as folder:
+            folder = Path(folder)
+            events = EventLog(folder / "events.txt")
+            apps = EventLog(folder / "foreground-events.txt")
+            errors = EventLog(folder / "admin-errors.txt")
+            events.write(WALL, "Schedule started.")
+            events.write(WALL + timedelta(seconds=10), "Network cutoff applied.")
+            apps.write(WALL + timedelta(seconds=5), "Foreground app · game.exe")
+            report = combined_events(events, errors, WALL)
+            self.assertLess(report.index("Schedule started"), report.index("game.exe"))
+            self.assertLess(report.index("game.exe"), report.index("Network cutoff"))
+            self.assertEqual(report.count("Screen Time |"), 1)
+            events.write(WALL + timedelta(days=31), "New month.")
+            self.assertNotIn("game.exe", combined_events(events, errors, WALL + timedelta(days=31)))
+            clear_events(folder)
+            self.assertFalse(apps.read())
+            self.assertFalse(combined_events(events, errors, WALL))
+
     def test_clear_resets_both_text_logs_and_keeps_active_writer_working(self):
         with TemporaryDirectory() as folder:
             folder = Path(folder)
