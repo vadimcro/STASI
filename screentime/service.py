@@ -22,7 +22,10 @@ from .dashboard_settings import CONFIG_NAME as DASHBOARD_CONFIG_NAME, load_dashb
 from .activity_log import ActivityLog
 from .event_log import FOREGROUND_EVENTS_NAME, SERVICE_EVENTS_NAME, EventLog, describe_error
 from .model import Day, Meter, Notice, SAVE_GRACE, SHORT_NOTICE_SECONDS, Signals, weekday_order
-from .parent_controls import CONTROLS_NAME, DayControls, ParentMailbox, read_parent_controls, write_parent_controls
+from .parent_controls import (
+    CONTROLS_NAME, EXPIRY_WAIT, REQUEST_MINUTES, DayControls, ParentMailbox,
+    read_parent_controls, write_parent_controls,
+)
 from .reliability import ClockGuard, DesktopHealth, SignOutAttempt
 from .staging import ActiveTest
 from .storage import read_state, read_weekly_settings, write_json, write_state, write_weekly_settings
@@ -138,6 +141,8 @@ class EnforcementService:
             self.parent.report = self._activity_report
         self.controls_path = self.state_path.with_name(CONTROLS_NAME)
         self.controls = read_parent_controls(self.controls_path, self.sid) if self.weekly else DayControls()
+        self.request_retry_at = 0
+        self.request_error = None
         self.dashboard = None
         self.dashboard_revision = None
         self.dashboard_error = None
@@ -193,6 +198,72 @@ class EnforcementService:
             self.dashboard_error = str(error)
             self.dashboard_check_at = now + 10
 
+    def _save_controls(self, updated):
+        write_parent_controls(self.controls_path, self.sid, updated)
+        self.controls = updated
+        self.request_error = None
+        self.request_retry_at = 0
+
+    def _update_requests(self, wall, now, minutes):
+        """Only the child helper can propose a duration. All decisions come through ParentMailbox."""
+        date = wall.date().isoformat()
+        pending = self.controls.request
+        updated = self.controls.for_date(date)
+        if pending and self.controls.date != date:
+            self._event(wall, "Extra-time request cancelled at the change of day.")
+        elif pending and not pending.created <= self.epoch < pending.deadline:
+            updated = replace(updated, request=None, retry_after=pending.deadline + EXPIRY_WAIT)
+            self._event(wall, f"Extra-time request expired unanswered ({pending.minutes} minutes).")
+            if self.epoch < updated.retry_after:
+                self._queue_parent_notice("expired", wall, now)
+        if updated.retry_after and self.epoch >= updated.retry_after:
+            updated = replace(updated, retry_after=0)
+
+        # Enforce the original deadline even if a file replacement needs a retry.
+        cleanup = updated != self.controls and bool(pending or self.controls.retry_after)
+        self.controls = updated
+        if now < self.request_retry_at:
+            return
+        try:
+            if cleanup or self.request_error:
+                self._save_controls(updated)
+            if (self.dashboard and type(minutes) is int and minutes in REQUEST_MINUTES
+                    and not self._request_restriction()):
+                self._save_controls(updated.ask(minutes, self.epoch))
+                self._event(wall, f"{self.child_name} requested {minutes} extra minutes.")
+        except OSError as error:
+            if not self.request_error:
+                self._event(wall, f"Could not save extra-time request state. {describe_error(error)}")
+            self.request_error = "Cannot save extra-time requests. Check disk space and permissions."
+            self.request_retry_at = now + 5
+
+    def _request_restriction(self):
+        if self.controls.stopped:
+            return "Requests disabled"
+        if self.controls.request:
+            return "Awaiting parent’s response"
+        if self.request_error:
+            return "Save failed · Try later"
+        if self.controls.retry_after > self.epoch:
+            minutes, seconds = divmod(ceil(self.controls.retry_after - self.epoch), 60)
+            return f"Try again in {minutes}:{seconds:02d}"
+        if not self.dashboard:
+            return "Dashboard offline"
+        return ""
+
+    def _dashboard_request(self, wall, day):
+        pending = self.controls.request
+        if not pending:
+            return None
+        closing = day.end * 60 - (wall.hour * 3600 + wall.minute * 60 + wall.second)
+        return {
+            "id": pending.id, "minutes": pending.minutes,
+            "time": self.clock.at(pending.created).strftime("%H:%M"),
+            "seconds_left": ceil(pending.deadline - self.epoch),
+            "closing": day.end,
+            "window_left": max(0, closing) if wall.hour * 60 + wall.minute >= day.start else 0,
+        }
+
     def _parent_action(self, action, value, wall, now):
         if action == "schedule":
             from .clock_windows import ScheduleClock
@@ -205,23 +276,32 @@ class EnforcementService:
         allowance = self.meter.schedule[wall.weekday()].allowance
         controls = self.controls.for_date(wall.date().isoformat())
         used = int(self.meter.usage.get(controls.date, 0))
-        updated = controls.apply(action, value, allowance=allowance, epoch=int(self.epoch), used=used)
-        write_parent_controls(self.controls_path, self.sid, updated)
-        self.controls = updated
-        if action == "adjust":
+        if action in ("approve", "decline"):
+            updated = controls.decide(action, value, allowance=allowance, epoch=self.epoch, used=used)
+        else:
+            updated = controls.apply(action, value, allowance=allowance, epoch=int(self.epoch), used=used)
+        # One atomic replacement commits both the decision and any allowance adjustment.
+        self._save_controls(updated)
+        if action == "decline":
+            self._queue_parent_notice("declined", wall, now)
+            self._event(wall, f"Parent declined the request for {controls.request.minutes} extra minutes.")
+            return "Extra-time request declined."
+        if action in ("adjust", "approve"):
             previous = controls.allowance_seconds(allowance)
             current = updated.allowance_seconds(allowance)
             added = max(0, current - max(used, previous))
             if added:
                 self.meter.extend_allowance(controls.date, previous, current)
                 self._activity_write(self.activity.parent_action, self.epoch, "grant", added / 60)
-                self._queue_parent_notice("extra_time", wall, now, added)
+                self._queue_parent_notice("approved" if action == "approve" else "extra_time", wall, now, added)
             elif current < previous:
                 self.parent_notices.pop("extra_time", None)
         elif action == "pause" and not controls.paused:
             self._activity_write(self.activity.parent_action, self.epoch, "pause")
             self._queue_parent_notice("lifted", wall, now)
         if action == "stop":
+            if controls.request:
+                self._event(wall, "Extra-time request cancelled by Kill Switch.")
             if not controls.stopped or controls.restore_until > self.epoch:
                 self.kill_switch_logon = self.agent.logon if self.agent else None
                 self.sign_out = SignOutCountdown()
@@ -234,6 +314,11 @@ class EnforcementService:
             self.sign_out = SignOutCountdown()
         if not updated.stopped or action == "restore":
             self.kill_switch_logon = None
+        if action == "approve":
+            message = (f"Approved {controls.request.minutes} extra minutes. "
+                       f"Today’s allowance is {duration_text(updated.allowance_seconds(allowance))}.")
+            self._event(wall, "Parent dashboard. " + message)
+            return message
         messages = {
             "adjust": f"Today’s allowance is {duration_text(updated.allowance_seconds(allowance))}. "
                       f"{duration_text(max(0, updated.allowance_seconds(allowance) - used))} remaining.",
@@ -264,6 +349,15 @@ class EnforcementService:
                 continue
             if tone == "lifted":
                 return Notice("Restrictions lifted until midnight", "A parent lifted your screen time restrictions.",
+                              SHORT_NOTICE_SECONDS, tone=tone)
+            if tone == "approved":
+                return Notice("Request approved", f"{duration_text(seconds)} added. Today's closing time still applies.",
+                              SHORT_NOTICE_SECONDS, tone=tone)
+            if tone == "declined":
+                return Notice("Request declined", "A parent declined your request for extra time.",
+                              SHORT_NOTICE_SECONDS, tone=tone)
+            if tone == "expired":
+                return Notice("Request expired", "Your request expired without a response.",
                               SHORT_NOTICE_SECONDS, tone=tone)
             if not reading.remaining or reading.state == "parent_access":
                 continue
@@ -361,7 +455,8 @@ class EnforcementService:
                                 foreground = self.last_status.get("foreground") if self.last_status else None
                                 where = f" over {foreground}" if foreground else ""
                                 self._event(self.clock.at(self.epoch), f"Desktop overlay submitted{where}. {presented}")
-                            reply = self._frame(now, Signals(**packet["signals"]), packet.get("closed"), True)
+                            reply = self._frame(now, Signals(**packet["signals"]), packet.get("closed"), True,
+                                                request_minutes=packet.get("request_minutes"))
                             if self.weekly:
                                 # Only the public file identifier is needed for an access probe.
                                 reply["check_identity"] = self.dashboard.server.credentials.settings.identity if self.dashboard else ""
@@ -548,7 +643,7 @@ class EnforcementService:
             return name
         try:
             self.app_events.rotate(wall)
-            # Window changes within the same app and the read-only tray do not
+            # Window changes within the same app and the child tray do not
             # count as app switches. A new Windows logon gets a fresh entry.
             key = (wall.date(), self.agent.logon if self.agent else None, name.casefold())
             if name and key != self.last_foreground:
@@ -583,7 +678,7 @@ class EnforcementService:
         if len(self.meter_readings) > 6:
             del self.meter_readings[next(iter(self.meter_readings))]
 
-    def _frame(self, now, signals, closed_window, connected, *, missing_logon=None):
+    def _frame(self, now, signals, closed_window, connected, *, missing_logon=None, request_minutes=None):
         continuous = now - self.last_frame <= 3
         self.last_frame = now
         previous_suspect = self.guard.suspect
@@ -595,6 +690,7 @@ class EnforcementService:
         was_blocked = self.block.active
         if self.weekly:
             self._reload_weekly_settings()
+            self._update_requests(self.clock.at(self.epoch), now, request_minutes if connected else None)
             self._run_parent_actions(now)
         wall = self.clock.at(self.epoch)
         self._event(wall)
@@ -616,7 +712,10 @@ class EnforcementService:
         used_before = self.meter.usage.get(date, 0)
         reading = self.meter.sample(
             wall, now, signals, notice_ready=connected and bool(signals.window), allowance_seconds=allowance,
-            advance_ready=not self.weekly or now >= self.short_notice_until,
+            # A grant can cross the 5 or 10 minute threshold. Show its confirmation
+            # first, then let the meter re-evaluate the warning on the new balance.
+            # Expiry and mandatory sign-out countdowns always take priority.
+            advance_ready=not self.weekly or (now >= self.short_notice_until and "approved" not in self.parent_notices),
             suspended=self.weekly and (forced or paused or bool(override)),
         )
         if self.activity:
@@ -731,7 +830,7 @@ class EnforcementService:
             elif reading.state == "outside_hours":
                 self._event(wall, "Outside allowed hours.")
         alerts = [msg for msg in (self.sign_out_error, self.monitor_error, self.usage_error, self.clock_error,
-                                  self.weekly_error, self.activity_error, self.app_log_error) if msg]
+                                  self.weekly_error, self.activity_error, self.app_log_error, self.request_error) if msg]
         status = reading.dashboard() | {
             "alerts": alerts,
             "desktop_checks": self.desktop_checks,
@@ -763,6 +862,7 @@ class EnforcementService:
             self.parent.snapshot = {
                 "device": os.environ.get("COMPUTERNAME", "Screen Time PC"),
                 "child_name": self.child_name,
+                "time_request": self._dashboard_request(wall, day),
                 "date": reading.date,
                 "remaining": reading.remaining,
                 "used": reading.used,
@@ -809,6 +909,7 @@ class EnforcementService:
             # snapshot, machine identifiers, activity history, credentials or errors.
             reply["tray"] = {
                 "name": self.child_name[:32], "today": reading.weekday,
+                "request_status": self._request_restriction(),
                 "remaining": reading.remaining, "used": reading.used, "allowance": allowance,
                 "curfew_in": reading.curfew_in, "network": phase, "paused": paused, "stopped": forced,
                 "restore_in": max(0, ceil(override - self.epoch)) if override else 0,

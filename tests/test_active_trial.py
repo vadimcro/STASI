@@ -16,7 +16,7 @@ from screentime import service
 from screentime.enforcement import KILL_SWITCH_WARNING, OFFLINE_BEFORE_SIGN_OUT, SIGN_OUT_WARNING
 from screentime.event_log import EventLog, clear_events, combined_events, describe_error
 from screentime.model import Day, Meter, SAVE_GRACE, Signals
-from screentime.parent_controls import resume_parent_controls
+from screentime.parent_controls import clear_request_on_stop, read_parent_controls, resume_parent_controls
 from screentime.session_agent import _loop, grace_detail
 from screentime.staging import ACTIVE_TEST_LIMIT, BLOCK_PERIOD, ActiveTest
 from screentime.tray import TrayFeed, child_view
@@ -58,6 +58,27 @@ class ActiveTestCases(unittest.TestCase):
 
 
 class SessionAgentTests(unittest.TestCase):
+    def test_tray_only_sends_the_selected_minutes_once_and_never_while_locked(self):
+        for locked in (False, True):
+            desktop = Mock(locked=locked)
+            desktop.sample.return_value = Signals(window=11, pid=42)
+            desktop.pump.side_effect = [None, None, StopIteration]
+            channel = Mock()
+            channel.read.return_value = {
+                "state": "active", "target": None, "notice": None, "sign_out_deadline": None, "grace_deadline": None,
+            }
+            tray = TrayFeed()
+            tray.view = SimpleNamespace(request_status="")
+            tray.ask(15)
+            with patch("screentime.session_agent.time.monotonic", side_effect=[10, 11]), patch(
+                "screentime.session_agent.time.sleep"
+            ), self.assertRaises(StopIteration):
+                _loop(channel, desktop, tray)
+            first, second = (call.args[0] for call in channel.write.call_args_list)
+            self.assertEqual(first.get("request_minutes"), None if locked else 15)
+            self.assertNotIn("request_minutes", second)
+            self.assertNotIn("action", first)
+
     def test_broken_tray_cannot_suppress_a_warning_or_send_a_parent_action(self):
         desktop = Mock(locked=False)
         desktop.sample.return_value = Signals(window=11, pid=42)
@@ -341,6 +362,172 @@ class IntegratedTrialCases(unittest.TestCase):
         self.frame(app, now, connected=False)
         return reply.result(timeout=0)
 
+    def request_service(self):
+        app = self.start(weekly=(Day(0, 1260, 120, "network_only"),) * 7)
+        app.dashboard = SimpleNamespace(server=SimpleNamespace(origin="https://test"))
+        app.agent = SimpleNamespace(logon=7, session=4, process=SimpleNamespace(pid=42))
+        return app
+
+    def ask(self, app, now=10, minutes=15):
+        self.clock.return_value = now
+        return app._frame(now, Signals(window=11, pid=42), None, True, request_minutes=minutes)
+
+    def test_first_parent_decision_wins_and_survives_service_restart(self):
+        app = self.request_service()
+        reply = self.ask(app)
+        item = app.parent.snapshot["time_request"]
+        self.assertIn("Awaiting", reply["tray"]["request_status"])
+        self.assertEqual((item["time"], item["minutes"], item["seconds_left"]), ("12:00", 15, 900))
+        self.assertNotIn(item["id"], json.dumps(reply))
+        self.ask(app, 11, 30)
+        self.assertEqual(app.parent.snapshot["time_request"]["id"], item["id"])
+        responses = []
+        for decision in ("approve", "approve", "decline"):
+            future = Future()
+            app.parent.pending.put_nowait((decision, item["id"], future))
+            responses.append(future)
+        packet = self.frame(app, 12)
+        self.assertIn("Approved", responses[0].result(timeout=0))
+        for future in responses[1:]:
+            self.assertIsInstance(future.exception(timeout=0), ValueError)
+        self.assertIsNone(app.parent.snapshot["time_request"])
+        self.assertEqual(packet["tray"]["allowance"], 135 * 60)
+        self.assertEqual(packet["notice"]["tone"], "approved")
+        self.assertEqual(service.Notice(**packet["notice"]).palette, 3)
+        report = app._activity_report(7)
+        self.assertEqual((report["grants"], report["granted_minutes"]), (1, 15))
+        events = app.events.read()
+        self.assertEqual(events.count("requested 15 extra minutes"), 1)
+        self.assertEqual(events.count("Approved 15 extra minutes"), 1)
+        again = service.EnforcementService(Event(), stage=True)
+        with self.assertRaises(ValueError):
+            self.parent_action(again, 14, "approve", item["id"])
+        self.assertEqual(again.parent.snapshot["allowance_seconds"], 135 * 60)
+
+    def test_expiry_survives_restart_rejects_late_grants_and_limits_retries(self):
+        app = self.request_service()
+        self.ask(app, 10, 5)
+        item = app.parent.snapshot["time_request"]
+        self.clock.return_value = 500
+        restarted = service.EnforcementService(Event(), stage=True)
+        restarted.dashboard, restarted.agent = app.dashboard, app.agent
+        self.frame(restarted, 509)
+        self.assertEqual(restarted.parent.snapshot["time_request"]["seconds_left"], 401)
+        late = Future()
+        restarted.parent.pending.put_nowait(("approve", item["id"], late))
+        packet = self.frame(restarted, 910)
+        self.assertIsInstance(late.exception(timeout=0), ValueError)
+        self.assertEqual(packet["notice"]["tone"], "expired")
+        self.assertEqual(service.Notice(**packet["notice"]).palette, 7)
+        self.assertEqual(packet["tray"]["request_status"], "Try again in 5:00")
+        self.ask(restarted, 1209, 10)
+        self.assertIsNone(restarted.parent.snapshot["time_request"])
+        self.ask(restarted, 1210, 10)
+        self.assertEqual(restarted.parent.snapshot["time_request"]["minutes"], 10)
+        self.assertEqual(restarted.events.read().count("expired unanswered"), 1)
+        with self.assertRaises(ValueError):
+            self.parent_action(restarted, 1211, "approve", item["id"])
+
+    def test_explicit_admin_stop_preserves_adjustments_and_returns_to_old_format(self):
+        app = self.request_service()
+        self.parent_action(app, 10, "adjust", 7)
+        self.ask(app, 11)
+        path = app.controls_path
+        saved = json.loads(path.read_text())
+        self.assertIn("request", saved)
+        self.assertIsNone(read_parent_controls(path, CHILD + "2").request)
+        write_json(path, saved | {"request": {"id": "invalid"}})
+        damaged = read_parent_controls(path, CHILD)
+        self.assertEqual(damaged.minutes, 7)
+        self.assertIsNone(damaged.request)
+        write_json(path, saved)
+        clear_request_on_stop(path)
+        del saved["request"]
+        self.assertEqual(json.loads(path.read_text()), saved)
+        clear_request_on_stop(path)
+        self.assertEqual(json.loads(path.read_text()), saved)
+
+    def test_approved_grant_confirmation_then_recalculated_warning(self):
+        app = self.request_service()
+        # Five minutes used, five left. A five-minute approval re-arms exactly ten.
+        app.meter.usage[DATE] = 300
+        self.parent_action(app, 10, "adjust", -110)
+        self.ask(app, 11, 5)
+        self.parent_action(app, 12, "approve", app.controls.request.id)
+        self.assertEqual(self.frame(app, 25)["notice"]["tone"], "approved")
+        self.assertIsNone(self.frame(app, 26)["notice"])  # One more second of play.
+        self.assertEqual(self.frame(app, 38)["notice"]["title"], "9:59 of active time left")
+
+    def test_decline_cooldown_and_kill_switch(self):
+        app = self.request_service()
+        self.ask(app)
+        key = app.controls.request.id
+        self.parent_action(app, 11, "decline", key)
+        packet = self.frame(app, 12)
+        self.assertEqual(packet["notice"]["tone"], "declined")
+        self.assertEqual(service.Notice(**packet["notice"]).palette, 6)
+        self.assertIn("declined the request", app.events.read())
+        self.assertEqual(packet["tray"]["allowance"], 7200)
+        self.ask(app, 910)
+        self.assertIsNone(app.controls.request)
+        self.ask(app, 911)
+        key = app.controls.request.id
+        self.parent_action(app, 912, "stop")
+        self.assertIsNone(app.controls.request)
+        self.assertEqual(self.ask(app, 913)["tray"]["request_status"], "Requests disabled")
+        with self.assertRaises(ValueError):
+            self.parent_action(app, 914, "approve", key)
+        self.assertTrue(app.controls.stopped)
+
+    def test_approval_only_adds_minutes_and_cannot_extend_closing_hour(self):
+        app = self.request_service()
+        self.wall = WALL.replace(hour=20, minute=58)
+        self.ask(app)
+        item = app.parent.snapshot["time_request"]
+        self.assertEqual((item["window_left"], item["closing"]), (120, 1260))
+        self.wall = WALL.replace(hour=21)
+        self.parent_action(app, 130, "approve", item["id"])
+        packet = self.frame(app, 131)
+        self.assertEqual(packet["tray"]["allowance"], 135 * 60)
+        self.assertEqual(packet["state"], "outside_hours")
+        self.assertTrue(app.block.active)
+        self.assertEqual(packet["sign_out_reason"], "curfew")
+        self.assertEqual(app.controls.restore_until, 0)
+        self.assertFalse(app.controls.paused)
+
+    def test_midnight_cancels_outstanding_request(self):
+        app = self.request_service()
+        self.wall = WALL.replace(hour=23, minute=59)
+        self.ask(app)
+        key = app.controls.request.id
+        self.wall += timedelta(minutes=1)
+        with self.assertRaises(ValueError):
+            self.parent_action(app, 70, "approve", key)
+        self.assertIsNone(app.controls.request)
+        self.assertIn("change of day", app.events.read())
+
+    def test_rejected_child_input_or_write_failure_does_not_change_allowance(self):
+        app = self.request_service()
+        for value in (None, 0, -5, 5.0, True, "approve", {"action": "pause"}, 31):
+            self.ask(app, minutes=value)
+            self.assertIsNone(app.controls.request)
+        dashboard, app.dashboard = app.dashboard, None
+        self.assertEqual(self.ask(app)["tray"]["request_status"], "Dashboard offline")
+        self.assertIsNone(app.controls.request)
+        app.dashboard = dashboard
+        with patch.object(service, "write_parent_controls", side_effect=PermissionError()):
+            self.assertIn("Save failed", self.ask(app)["tray"]["request_status"])
+            self.assertIsNone(app.controls.request)
+        self.ask(app, 15, 30)
+        key = app.controls.request.id
+        with patch.object(service, "write_parent_controls", side_effect=PermissionError()):
+            with self.assertRaises(OSError):
+                self.parent_action(app, 16, "approve", key)
+        self.assertEqual(app.controls.request.id, key)
+        self.assertEqual(app.parent.snapshot["allowance_seconds"], 7200)
+        self.parent_action(app, 17, "approve", key)
+        self.assertEqual(app.parent.snapshot["allowance_seconds"], 9000)
+
     def test_parent_time_extension_unblocks_without_erasing_time_already_used(self):
         app = self.start(weekly=SCHEDULE)
         self.frame(app, 10)
@@ -389,7 +576,7 @@ class IntegratedTrialCases(unittest.TestCase):
         packet = self.frame(app, 10)
         self.assertEqual(set(packet["tray"]), {
             "name", "today", "remaining", "used", "allowance", "curfew_in", "network",
-            "paused", "stopped", "restore_in", "week",
+            "paused", "stopped", "restore_in", "week", "request_status",
         })
         self.assertEqual(len(packet["tray"]["name"]), 32)
         self.assertNotIn(CHILD, json.dumps(packet))

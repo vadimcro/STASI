@@ -4,6 +4,7 @@
 
 """Child popup layout in 96-DPI units, shared by the Windows renderer and layout tests."""
 from .tray import CHILD_TITLE, COLORS
+from .parent_controls import REQUEST_MINUTES
 
 WIDTH, HEIGHT = 420, 414
 ICON_SIZE = 24
@@ -11,9 +12,17 @@ INK, MUTED, GREEN = "#182d26", "#53695f", "#206449"
 LINE, WHITE = "#d5e2db", "#ffffff"
 SWITCH, REQUEST, CLOSE = 1, 2, 3
 BUTTONS = {SWITCH: (18, 354, 178, 42), REQUEST: (206, 354, 196, 42), CLOSE: (370, 10, 32, 32)}
+CHOICES = {minutes: (18 + i % 2 * 198, 148 + i // 2 * 68, 186, 54)
+           for i, minutes in enumerate(REQUEST_MINUTES)}
 
 
-def caption(key, weekly):
+def caption(key, weekly, selection=None, status=""):
+    if key in CHOICES:
+        return f"+{key} min"
+    if key == REQUEST and status:
+        return status
+    if selection and key != CLOSE:
+        return "Cancel" if key == SWITCH else "Send request"
     return {SWITCH: "Back to today" if weekly else "Weekly schedule",
             REQUEST: "Request extra time", CLOSE: "Close"}[key]
 
@@ -32,8 +41,8 @@ def placement(work, anchor, dpi):
     return x, y, width, height, scale
 
 
-def draw_button(p, key, weekly, pressed, focused):
-    _, _, width, height = BUTTONS[key]
+def draw_button(p, key, weekly, pressed, focused, selection=None, status="Requests disabled"):
+    _, _, width, height = CHOICES[key] if key in CHOICES else BUTTONS[key]
     if key == CLOSE:
         p.box(0, 0, width, height, WHITE)
         if focused:
@@ -41,22 +50,31 @@ def draw_button(p, key, weekly, pressed, focused):
             p.box(3, 3, width - 6, height - 6, WHITE, 6, GREEN)
         p.text("×", 0, 0, width, height, 23, MUTED, 500, "center")
     else:
-        enabled = key == SWITCH
+        enabled = key != REQUEST or not status
         color = ("#10422f" if pressed else GREEN) if enabled else "#edf0ee"
+        text = WHITE if enabled else MUTED
+        if (key in CHOICES and key != selection or key == SWITCH and selection) and not pressed:
+            color, text = "#e8f2ec", GREEN
         p.box(0, 0, width, height, color, 9)
         if focused and enabled:
-            p.box(2, 2, width - 4, height - 4, WHITE, 7, color)
+            p.box(2, 2, width - 4, height - 4, WHITE if text == WHITE else GREEN, 7, color)
             p.box(4, 4, width - 8, height - 8, color, 5)
-        p.text(caption(key, weekly), 0, 0, width, height, 15,
-               WHITE if enabled else "#828b86", 600, "center")
+        p.text(caption(key, weekly, selection, status), 0, 0, width, height, 15 if enabled else 13,
+               text, 600, "center")
 
 
-def draw_panel(p, view, weekly):
+def draw_panel(p, view, weekly, selection=None):
     p.box(0, 0, WIDTH, HEIGHT, "#bdcfc4")
     p.box(1, 1, WIDTH - 2, HEIGHT - 2, WHITE)
     p.icon(19, 14, ICON_SIZE)
     p.text(CHILD_TITLE, 52, 9, 136, 34, 18, GREEN, 700)
     p.text(view.name, 196, 9, 165, 34, 15, MUTED, 600, "right")
+    if selection:
+        p.text("Request extra time", 20, 60, 380, 34, 23, INK, 700)
+        p.text("How many more minutes would you like?", 20, 96, 380, 28, 16, MUTED)
+        p.text(f"Ask for {selection} minutes", 20, 286, 380, 26, 16, GREEN, 650)
+        p.text(f"Today’s hours stay the same ({view.schedule[1]}).", 20, 313, 380, 24, 14, MUTED)
+        return
     if weekly:
         p.text("Weekly schedule", 20, 52, 380, 30, 22, INK, 700)
         columns = ((20, 95), (118, 111), (234, 60), (304, 100))

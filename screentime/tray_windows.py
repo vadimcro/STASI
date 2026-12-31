@@ -11,7 +11,7 @@ import time
 from . import windows as win
 from .tray import CHILD_TITLE, COLORS
 from .tray_art import DARK_INK, LIGHT_INK, monitor_resource, rounded_dib
-from .tray_panel import BUTTONS, ICON_SIZE, CLOSE, REQUEST, SWITCH, caption, draw_button, draw_panel, placement
+from .tray_panel import BUTTONS, CHOICES, ICON_SIZE, CLOSE, REQUEST, SWITCH, caption, draw_button, draw_panel, placement
 
 SHELL = c.WinDLL("shell32", use_last_error=True)
 CALLBACK = 0x8001  # WM_APP + 1
@@ -56,6 +56,7 @@ load_cursor = win.bind(win.USER, "LoadCursorW", w.HANDLE, w.HINSTANCE, w.LPVOID)
 activate = win.bind(win.USER, "SetForegroundWindow", w.BOOL, w.HWND)
 focus = win.bind(win.USER, "SetFocus", w.HWND, w.HWND)
 set_text = win.bind(win.USER, "SetWindowTextW", w.BOOL, w.HWND, w.LPCWSTR)
+enable_window = win.bind(win.USER, "EnableWindow", w.BOOL, w.HWND, w.BOOL)
 create_icon = win.bind(win.USER, "CreateIconFromResourceEx", w.HICON, w.LPVOID, w.DWORD,
                        w.BOOL, w.DWORD, c.c_int, c.c_int, w.UINT)
 destroy_icon = win.bind(win.USER, "DestroyIcon", w.BOOL, w.HICON)
@@ -174,6 +175,8 @@ class ChildPopup:
         self.icons = {}
         self.view = feed.view
         self.visible = self.weekly = False
+        self.selection = None
+        self.request_status = self.view.request_status
         self.keyboard_focus = False
         self.scale = 1
         self.published = None
@@ -191,10 +194,12 @@ class ChildPopup:
                                       0, 0, 1, 1, None, None, self.module, None)
         if not self.hwnd:
             raise c.WinError(c.get_last_error())
-        for key in BUTTONS:
+        for key in (*BUTTONS, *CHOICES):
             style = 0x5001000B  # WS_CHILD | VISIBLE | TABSTOP | BS_OWNERDRAW
-            if key == REQUEST:
-                style = 0x5800000B  # WS_DISABLED, no tab stop or action
+            if key in CHOICES:
+                style &= ~0x10000000  # Hidden outside the picker.
+            if key == REQUEST and self.request_status:
+                style = 0x5800000B
             button = win.create_window(0, "BUTTON", caption(key, False), style,
                                        0, 0, 1, 1, self.hwnd, key, self.module, None)
             if not button:
@@ -224,6 +229,11 @@ class ChildPopup:
             self.view = self.feed.view
             if self.visible:
                 win.invalidate(self.hwnd, None, False)
+        status = "Sending…" if self.feed.sending else self.view.request_status
+        if status != self.request_status:
+            self.request_status = status
+            if self.visible:
+                self._buttons(None if status else self.selection)
         if now >= self.theme_check_at:
             self.tray_ink = _taskbar_ink(self.tray_ink)
             self.theme_check_at = now + 15  # Also recover from a missed settings broadcast.
@@ -259,17 +269,29 @@ class ChildPopup:
         r = info.work
         return placement((r.left, r.top, r.right, r.bottom), (point.x, point.y), win.get_dpi(self.hwnd) or 96)
 
+    def _buttons(self, selection):
+        self.selection = selection
+        enable_window(self.buttons[REQUEST], not self.request_status)
+        for key, button in self.buttons.items():
+            if key in CHOICES:
+                win.show_window(button, 5 if selection else 0)
+            set_text(button, caption(key, self.weekly, selection, self.request_status))
+            win.invalidate(button, None, False)
+        win.invalidate(self.hwnd, None, False)
+
     def show(self, weekly):
         if self.feed.locked:
             return
         x, y, width, height, self.scale = self._placement()
         self.weekly = weekly
-        set_text(self.buttons[SWITCH], caption(SWITCH, weekly))
-        for key, (left, top, wide, high) in BUTTONS.items():
+        self.request_status = "Sending…" if self.feed.sending else self.view.request_status
+        self._buttons(None)
+        for key, button in self.buttons.items():
+            left, top, wide, high = CHOICES[key] if key in CHOICES else BUTTONS[key]
             # Match the painted control size and mirror the outside margins.
             cx, cy = round(wide * self.scale), round(high * self.scale)
             x0 = width - round(BUTTONS[SWITCH][0] * self.scale) - cx if key == REQUEST else round(left * self.scale)
-            win.position_window(self.buttons[key], None, x0, round(top * self.scale), cx, cy,
+            win.position_window(button, None, x0, round(top * self.scale), cx, cy,
                                 SWP_NOZORDER | SWP_NOACTIVATE)
         self.visible = True
         win.position_window(self.hwnd, -1, x, y, width, height, SWP_SHOWWINDOW)
@@ -291,9 +313,29 @@ class ChildPopup:
                 return
             with _buffer(dc, rect.right, rect.bottom) as buffer:
                 icon = self._icon(round(ICON_SIZE * self.scale))
-                draw_panel(Painter(buffer, self.scale, icon), self.view, self.weekly)
+                draw_panel(Painter(buffer, self.scale, icon), self.view, self.weekly, self.selection)
         finally:
             win.end_paint(hwnd, c.byref(paint))
+
+    def _click(self, key):
+        if key == CLOSE:
+            self.hide()
+        elif key == SWITCH:
+            if self.selection:
+                self._buttons(None)
+            else:
+                self.show(not self.weekly)
+        elif key == REQUEST and not self.request_status and self.visible:
+            if self.selection:
+                self.feed.ask(self.selection)
+                self.request_status = "Sending…" if self.feed.sending else self.feed.view.request_status
+                self._buttons(None)
+                focus(self.buttons[SWITCH])
+            else:
+                self._buttons(15)
+                focus(self.buttons[15])
+        elif key in CHOICES and self.selection:
+            self._buttons(key)
 
     def _message(self, hwnd, msg, param, detail):
         try:
@@ -314,18 +356,16 @@ class ChildPopup:
                 self.hide()
                 return 0
             if msg == WM_COMMAND:
-                # Only BN_CLICKED (zero high word) from our own two enabled buttons.
-                if param == SWITCH and detail == self.buttons.get(SWITCH):
-                    self.show(not self.weekly)
-                elif param == CLOSE and detail == self.buttons.get(CLOSE):
-                    self.hide()
+                if param in self.buttons and detail == self.buttons[param]:
+                    self._click(param)
                 return 0
             if msg == WM_DRAWITEM and param in self.buttons and detail:
                 item = c.cast(detail, c.POINTER(DrawItem)).contents
                 if item.hwnd == self.buttons[param]:
                     focused = self.keyboard_focus and bool(item.state & 16)
                     with _buffer(item.dc, item.area.right, item.area.bottom) as buffer:
-                        draw_button(Painter(buffer, self.scale), param, self.weekly, item.state & 1, focused)
+                        draw_button(Painter(buffer, self.scale), param, self.weekly, item.state & 1, focused,
+                                    self.selection, self.request_status)
                     return 1
             if msg == win.WM_PAINT:
                 self._paint(hwnd)
@@ -352,15 +392,18 @@ class ChildPopup:
                     self.hide()
                     self._notify(NIM_SETFOCUS)
                     continue
-                if msg.wParam == 9:  # Tab cycles over enabled buttons only.
+                keys = list(CHOICES) if self.selection else []
+                keys.append(SWITCH)
+                if not self.request_status:
+                    keys.append(REQUEST)
+                keys.append(CLOSE)
+                handles = [self.buttons[key] for key in keys]
+                if msg.wParam == 9 and msg.hWnd in handles:
                     self.keyboard_focus = True
-                    focus(self.buttons[CLOSE if msg.hWnd == self.buttons[SWITCH] else SWITCH])
+                    focus(handles[(handles.index(msg.hWnd) + 1) % len(handles)])
                     continue
-                if msg.wParam == 13 and msg.hWnd in (self.buttons[SWITCH], self.buttons[CLOSE]):
-                    if msg.hWnd == self.buttons[CLOSE]:
-                        self.hide()
-                    else:
-                        self.show(not self.weekly)
+                if msg.wParam == 13 and msg.hWnd in handles:
+                    self._click(keys[handles.index(msg.hWnd)])
                     continue
             win.translate_message(c.byref(msg))
             win.dispatch_message(c.byref(msg))

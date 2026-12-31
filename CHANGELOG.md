@@ -1,6 +1,28 @@
 # STASI changelog
 
-## Unreleased since v0.13.1
+## [v0.15.2](https://github.com/vadimcro/STASI/releases/tag/v0.15.2) · 31 December 2026
+
+This stable release includes the changes below since the [v0.13.1 Windows download](https://github.com/vadimcro/STASI/releases/tag/v0.13.1). The intermediate headings show when each feature was introduced.
+
+**Upgrading** — Open the new Admin launcher and choose **Restart protection**. This clears temporary overrides. The existing schedule, usage and dashboard identity are retained on the same PC. See the [upgrade guide](docs/INSTALL.md#upgrade-from-a-test-build-or-an-older-release).
+
+### v0.15.2 · Extra-time request chime
+
+- The signed-in parent dashboard plays a short two-tone chime when a new request first appears. The browser generates the sound locally.
+- The dashboard remembers the last request ID in browser storage and coordinates tabs so polling, refreshing and reopening the card stay quiet. Other parent devices can each sound once.
+- The visible request and its controls continue working if the browser blocks audio. The Windows service, request deadlines and certificate setup are unchanged.
+
+### v0.15.1 · Dashboard alignment
+
+- Active time left, Current Status and Local date now use the same typography. On wider screens the labels, bold values and captions align across the three cards, even when a long status wraps.
+
+### v0.15.0 · Dashboard requests for extra time
+
+- Added a choice of 5, 10, 15 or 30 minutes to both child tray views. The local service accepts one pending request per PC.
+- Signed-in parent dashboards show a timed dialog with the balance and any closing-hour warning. Approve is on the left and Decline on the right. The existing dashboard connection handles requests without push registration or new certificates.
+- Saved each decision together with the allowance adjustment so only the first parent response can grant minutes. Approving leaves the closing time unchanged.
+- Added child notices for approval, decline and expiry. The event log records the request and its outcome. Usage statistics count approved grants once.
+- Preserved the original 15-minute deadline across reboots. Declining sets a 15-minute wait, expiry sets a five-minute wait, and midnight or Kill Switch cancels pending requests. Stop and restore clears request data for rollback.
 
 ### v0.14.3 · Current status and app history
 
@@ -46,7 +68,7 @@
 
 - A child-only tray icon with a balance tooltip. Left-click shows today's balance, usage, adjusted allowance, permitted hours, Internet status and expiry action. Right-click shows all seven scheduled days.
 - The popup follows the saved week order and highlights today. Parent changes appear while it is open. Reading the popup is exempt from metering.
-- Keyboard navigation, automatic icon recovery after Explorer restarts, and a child tray status in Admin diagnostics. **Request extra time** remains disabled.
+- Keyboard navigation, automatic icon recovery after Explorer restarts, and a child tray status in Admin diagnostics. **Request extra time** was disabled in v0.14.0 and became available in v0.15.0.
 - Parent setup guidance covering separate administrator and child accounts, a private setup folder and a reserved LAN address.
 
 **Fixed**

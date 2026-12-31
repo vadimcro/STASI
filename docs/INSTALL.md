@@ -1,6 +1,6 @@
 # Install STASI on a Windows PC
 
-Use one installation for each monitored PC. The steps below work with the Windows x64 release ZIP. The source ZIP and Git bundle are for developers.
+Download [STASI-v0.15.2-win-x64.zip](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-win-x64.zip) for each monitored PC. The source ZIP and Git bundle are for developers. If STASI is already running, follow the [upgrade steps](#upgrade-from-a-test-build-or-an-older-release).
 
 ## Before starting
 
@@ -8,7 +8,7 @@ Use one installation for each monitored PC. The steps below work with the Window
 - Check the display name carefully. The Windows username or profile folder can have an older name. Select the child's existing sign-in, never the parent administrator.
 - Save open games and documents. Starting protection outside today's allowed hours can trigger a sign-out warning.
 - For a web dashboard, reserve a private IPv4 address for the PC in your router. Have a parent device on the same trusted local subnet. Use a different address for each PC.
-- Use a trusted copy of the release. The ZIP contains executable code and requires administrator rights. If a trusted SHA-256 checksum is available, compare it before opening the launcher. Stop if it differs.
+- Use a trusted copy of the release. The ZIP contains executable code and requires administrator rights. To verify the download, open PowerShell in the download folder and run `Get-FileHash .\STASI-v0.15.2-win-x64.zip -Algorithm SHA256`. Compare the hash with the Windows ZIP entry in the [release checksums](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-SHA256SUMS.txt). Stop if it differs.
 
 ## First installation
 
@@ -46,16 +46,29 @@ Windows Services shows **STASI Parental Controls**. The internal name **HomeScre
 
 ## Check the child's tray icon
 
-In the child's account, look next to the Windows clock or inside the **^** menu. Hover over the monitor with a small clock and a colored dot to see **SCREEN TIME** and the balance. Left-click for today's time, or right-click for the weekly schedule. Press Esc to close. **Request extra time** is greyed out and sends nothing.
+In the child's account, look next to the Windows clock or inside the **^** menu. Hover over the monitor with a small clock and a colored dot to see **SCREEN TIME** and the balance. Left-click for today's time, or right-click for the weekly schedule. Press Esc to close.
 
 The weekly plan shows the usual time for each day. Today's screen includes adjustments from a parent. The timer pauses while the child reads the popup. You can also see the tray's last reported status under **Diagnostics** in the parent account.
+
+## Request and approve extra time
+
+1. With the LAN dashboard enabled, open **Request extra time** from either tray view. Select 5, 10, 15 or 30 minutes and choose **Send request**. Only one request can be waiting at a time.
+2. Open the same child's dashboard on any parent device and sign in. The request is available there for 15 minutes from submission. There are no notifications outside that dashboard. A reboot or refresh keeps the original deadline. After ten idle minutes, sign in again to see any remaining time on the request.
+3. Choose **Approve** on the left or **Decline** on the right. Only the first response counts. Approval adds today's active minutes and keeps the scheduled closing hour. To reach the other controls first, press Esc or tap the backdrop. Use **Review** to return.
+4. Check **Event log** for the outcome. A decline starts a 15-minute wait before another request. An unanswered request starts a five-minute wait after expiry. Midnight and Kill Switch cancel a pending request. The child cannot request time while Kill Switch is active.
+
+### Hearing the request chime
+
+The dashboard plays one short chime when a new request opens. Signing in or interacting with an already signed-in page lets the browser prepare audio. If the dashboard opens from a saved session, click or tap it once before the next request. If you hear nothing, check that the tab and device allow sound. The card still works in silence.
+
+Tabs in the same browser profile share the last request ID for that dashboard. Another device or browser profile can chime independently. Blocking or clearing site storage can prevent the dashboard from remembering a request across tabs or reloads.
 
 ## Upgrade from a test build or an older release
 
 1. Record the current dashboard URL, schedule, remaining time and active overrides. If Admin reports that usage has not been saved, resolve that warning first. Export the event log if needed. Keep the previous ZIP for recovery.
 2. Close the old Admin panel. Extract the new release into a fresh folder under the parent account. Do not replace files inside Program Files by hand or delete the old data folder.
 3. Run **Open STASI Admin.cmd** from the new extraction. Check the selected child and the saved schedule. Use **Restart protection** if already running, or **Start protection** if stopped. Simply opening the new panel does not install the update.
-4. Reopen the existing dashboard bookmark. Check the version, child name, balance and certificate. With the same PC, address and intact saved identity, a routine upgrade should reuse the password and certificate.
+4. Reload the existing dashboard bookmark on each parent device. Check that the header reads **STASI v0.15.2** and confirm the child name, balance and certificate. With the same PC, address and intact saved identity, a routine upgrade should reuse the password and certificate.
 5. Reapply any temporary overrides you still want. Explicitly starting or restarting protection clears temporary overrides and enables a previously configured LAN dashboard. A normal Windows reboot preserves active overrides. Same-day adjustments and usage remain attached to the selected account.
 
 ## Stop, recover or return to an earlier build
@@ -63,7 +76,7 @@ The weekly plan shows the usual time for each day. Today's screen includes adjus
 - **No dashboard access** — Sign into the parent Windows account. Use **Stop and restore** for immediate local recovery. This stops the service, closes the dashboard listener, disables automatic startup and releases STASI network restrictions. It keeps settings, usage and certificates.
 - **Disable browser access only** — In **LAN dashboard**, press **Disable**. The schedule keeps running. This removes the dashboard firewall rule. A later explicit Start or Restart can re-enable the saved dashboard.
 - **Forgot the dashboard password** — In local Admin, open **LAN dashboard**, confirm the address, enter a new password and choose **Enable or update**. If protection is stopped, **Enable and start** also starts enforcement. A blank password retains the current password on an existing setup.
-- **Need the prior build** — Stop and restore, close Admin, extract the saved prior ZIP into a fresh parent folder and use that build's launcher. For v0.13.1 stable it was **Open STASI Admin.cmd**. Confirm the child and schedule before starting. This recovers program files and does not undo schedule or usage changes.
+- **Need the prior build** — Use **Stop and restore** in v0.15.2 to clear pending requests and waiting periods before going back. Close Admin, extract the saved prior ZIP into a fresh parent folder and use that build's launcher. For v0.13.1 use **Open STASI Admin.cmd**. Confirm the child and schedule before starting. This recovers program files and does not undo schedule or usage changes.
 - **Retiring a PC** — Disable the LAN dashboard first, then use **Stop and restore**. Remove its specific trusted certificate on each parent device. Stopping is separate from uninstalling. This release has no automated uninstaller.
 
 Never delete a running service's folder or change system permissions to troubleshoot. Use the parent controls and Diagnostics first.

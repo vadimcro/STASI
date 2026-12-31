@@ -1,6 +1,6 @@
 # STASI
 
-**v0.14.3 · Stable · Windows x64 · 29 December 2026**
+**v0.15.2 · Stable · Windows x64 · 31 December 2026**
 
 
 <img width="1448" height="1086" alt="image" src="https://github.com/user-attachments/assets/1d2f965a-69ad-4803-910b-66c2c3f174c9" />
@@ -37,7 +37,7 @@ You don't need to delete or recreate the child's account. An administrator can c
 
 ### 3. Keep the setup files in the parent's private folder
 
-Stay signed in as the parent. Download [STASI-v0.13.1-win-x64.zip](https://github.com/vadimcro/STASI/releases/download/v0.13.1/STASI-v0.13.1-win-x64.zip) to your own **Downloads** folder. Right-click the ZIP and choose **Extract All**. If you prepared the files on another computer, copy the **entire extracted STASI folder** into the parent's Downloads folder.
+Stay signed in as the parent. Download [STASI-v0.15.2-win-x64.zip](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-win-x64.zip) to your own **Downloads** folder. Right-click the ZIP and choose **Extract All**. If you prepared the files on another computer, copy the **entire extracted STASI folder** into the parent's Downloads folder.
 
 Keep the ZIP and extracted folder out of shared folders and the child's account. Put away any USB drive you used. The Git source ZIP lacks the Windows components needed to run STASI.
 
@@ -59,7 +59,9 @@ Keep router passwords and Wi-Fi keys private.
 
 ## Get started
 
-The stable download above is **v0.13.1**. The **v0.14.3** source on this branch adds the child tray, sign-out verification improvements and live app status. See the [changelog](CHANGELOG.md) for details.
+**New in v0.15.2** — Children can ask for extra time from the Windows tray. Parents can [answer from the dashboard](#answering-an-extra-time-request) and hear a short chime when a request appears. See the [changelog](CHANGELOG.md) for all changes since the last download.
+
+[Download STASI for Windows x64](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-win-x64.zip) · [SHA-256 checksums](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-SHA256SUMS.txt)
 
 1. While signed in as the parent, open the extracted **STASI** folder and double-click **Open STASI Admin.cmd**.
 2. Select the child's standard account. Set **Weekly schedule**, then choose **Save** and **Back**.
@@ -81,10 +83,20 @@ Look for the monitor with a small clock next to the Windows clock. If it is hidd
 - **Hover** to see **SCREEN TIME**, the active balance, timer status and today's scheduled hours.
 - **Left-click** for the live balance, time used, adjusted allowance, Internet status and today's limits. The closing time still applies even if there are active minutes left.
 - **Right-click** or choose **Weekly schedule** to see all seven days. Today is highlighted. Changes made with Add or Subtract affect today's balance and leave the saved weekly plan intact.
-- **Request extra time** is disabled. Nothing is sent to parents in this build.
+- **Request extra time** offers 5, 10, 15 or 30 minutes when the LAN dashboard is running. Choose **Send request** or **Cancel**. Asking leaves the timer and restrictions unchanged.
 - Press **Esc**, click **×** or click elsewhere to dismiss the popup. Looking at it does not consume active time.
 
 The dot inside the monitor is green while counting, grey when idle, yellow at ten minutes and orange at five. Warnings use the earlier of the active allowance and closing time. Red signals a restriction or a problem, and blue indicates parent-granted access. The popup also explains the state in words.
+
+## Answering an extra-time request
+
+Sign in to the requesting child's dashboard within 15 minutes. The card shows the child's name, the time on that PC, the minutes requested, the remaining balance and a countdown. A closed browser receives no notification. You can sign in later during the same 15 minutes.
+
+The dashboard plays a short two-tone chime when the request first appears. A hidden tab waits until you return and the request is still pending. Each browser profile remembers the last request ID for that dashboard, so refreshing or reviewing it stays quiet. If you reopened a saved session, tap or click the dashboard once to enable audio for the next request. Browser audio restrictions can silence the chime. The card and both decisions still work.
+
+**Approve** adds minutes to today's balance. The usual closing time still applies. **Decline** leaves the balance unchanged. Only the first decision takes effect across parent devices. Press Esc or tap outside the card to keep using the controls. Select **Review** to return to the request.
+
+One request can be pending per PC. After a decline, the child waits 15 minutes before asking again. An unanswered request expires after 15 minutes, followed by a five-minute wait. A reboot preserves the original deadline. A new day or the Kill Switch cancels a pending request. The event log records requests and outcomes. Approved minutes also count in Usage statistics.
 
 ## What counts as active time
 
@@ -135,6 +147,6 @@ The dashboard shows **Signing out** while Windows confirms the session has ended
 
 ## Release and repository
 
-This branch adds a read-only child tray to the [v0.13.1 stable release](https://github.com/vadimcro/STASI/releases/tag/v0.13.1). The existing service ID and data location are retained for upgrades. The repository includes developer tests and earlier diagnostics that are excluded from the Windows distribution.
+The [v0.15.2 release](https://github.com/vadimcro/STASI/releases/tag/v0.15.2) includes the Windows package, checksums, a source archive and a Git bundle. The existing service ID and data location are retained for upgrades. The repository includes developer tests and earlier diagnostics that are excluded from the Windows distribution.
 
 The tested target is Windows 10 Pro 22H2 x64. Standard Windows 10 Home and Pro support ended on 14 October 2025. Keep the host covered by security updates and restrict dashboard access to trusted devices on your home network. [Microsoft lifecycle information](https://learn.microsoft.com/en-us/lifecycle/products/windows-10-home-and-pro)

@@ -693,6 +693,9 @@ class Panel:
     def _stop_services():
         stop_and_disable_service(STAGE_NAME)
         stop_and_disable_service()
+        from .parent_controls import CONTROLS_NAME, clear_request_on_stop
+        from .staging_service_windows import WEEKLY_SETTINGS
+        clear_request_on_stop(WEEKLY_SETTINGS.with_name(CONTROLS_NAME))
 
     def _tick(self):
         if self.reveal_until and time.monotonic() >= self.reveal_until:

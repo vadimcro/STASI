@@ -14,7 +14,10 @@ class Field {
   classList = {remove() {}, toggle() {}, add() {}};
   value = "";
   setAttribute(key, value) { this[key] = value; }
-  addEventListener(key, fn) { this.handlers[key] = fn; }
+  addEventListener(key, fn) {
+    const prior = this.handlers[key];
+    this.handlers[key] = prior ? event => Promise.all([prior(event), fn(event)]) : fn;
+  }
   focus() {}
   closest() { return this; }
   append(...elements) {
@@ -84,6 +87,247 @@ test("dashboard starts with a square viewBox per status, four-second splash and 
   assert.equal(Object.keys(logo.tracks).length, 2);
   assert.equal(html.match(/<svg class="stat-icon" viewBox="0 0 24 24"/g).length, 3);
   assert.match(read("parent.css"), /flex: 0 0 var\(--size\);\s*width: var\(--size\);\s*height: var\(--size\)/);
+});
+
+test("the dashboard cards share label, value and caption styles without individual size overrides", () => {
+  const summary = html.slice(html.indexOf('<div class="summary">'), html.indexOf('id="status-strip"'));
+  const rows = Array.from(summary.matchAll(/<(?:p|output) class="(label|value|detail)"/g), m => m[1]);
+  assert.deepEqual(rows, Array(3).fill(["label", "value", "detail"]).flat());
+  const css = read("parent.css");
+  assert.doesNotMatch(css, /#(?:activity|remaining|local-date|current-app|used|time-zone)\b[^{]*\{[^}]*(?:font-size|font-weight|line-height|margin|padding)/);
+});
+
+const extra = {id: "b".repeat(32), time: "18:45", minutes: 15, seconds_left: 900, closing: 1260, window_left: 8100};
+
+const flushAudio = () => new Promise(resolve => setImmediate(resolve));
+async function soundPage(shared = new Map()) {
+  const page = await app();
+  const {env, fields, data} = page;
+  const tones = [];
+  const contexts = [];
+  env.window.localStorage = {getItem: k => shared.get(k), setItem: (k, v) => shared.set(k, v)};
+  env.window.AudioContext = class {
+    constructor() { contexts.push(this); }
+    currentTime = 1;
+    state = "suspended";
+    async resume() { this.state = "running"; }
+    async close() { this.state = "closed"; }
+    createGain() {
+      return {connect() {}, gain: {setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}}};
+    }
+    createOscillator() {
+      const tone = {};
+      return {
+        frequency: {setValueAtTime: value => { tone.hz = value; }},
+        connect() {},
+        start(at) { tone.start = at; tone.visible = fields["time-request"].open; tones.push(tone); },
+        stop(at) { tone.end = at; },
+      };
+    }
+  };
+  data.time_request = {...extra};
+  return {...page, tones, contexts};
+}
+
+test("a pending request chimes only after sign-in and actual presentation, with no repeat on review or polling", async () => {
+  const {env, fields, data, tones, contexts} = await soundPage();
+  env.session(false);
+  env.renderTimeRequest(data);
+  assert.equal(contexts.length, 0);
+  fields.login.querySelector = () => new Field();
+  fields.splash.hidden = false;
+  const login = fields.login.handlers.submit({currentTarget: fields.login, preventDefault() {}});
+  assert.equal(contexts.length, 1); // Activation precedes the asynchronous login response.
+  await login;
+  assert.equal(tones.length, 0);
+  fields.splash.hidden = true;
+  fields.confirm.open = true;
+  env.render(data);
+  assert.equal(tones.length, 0);
+  fields.confirm.open = false;
+  env.render(data);
+  await flushAudio();
+  assert.equal(tones.length, 2);
+  assert.ok(tones.every(tone => tone.visible));
+  assert.ok(tones[0].hz < tones[1].hz && tones[0].start < tones[1].start);
+  assert.ok(Math.abs(tones[1].end - tones[0].start - 1) < .1);
+  for (let i = 0; i < 5; i++) await env.refresh();
+  fields["time-request"].handlers.cancel({preventDefault() {}});
+  fields["review-request"].handlers.click();
+  env.document.hidden = true;
+  env.document.handlers.visibilitychange();
+  env.document.hidden = false;
+  await env.refresh();
+  env.session(false);
+  assert.equal(contexts[0].state, "closed");
+  env.session(true);
+  await env.refresh();
+  await flushAudio();
+  assert.equal(tones.length, 2);
+});
+
+test("dashboard tabs and refreshes share a last-played ID, independent parent devices still chime", async () => {
+  const storage = new Map();
+  const [a,b,other] = await Promise.all([soundPage(storage), soundPage(storage), soundPage()]);
+  let queue = Promise.resolve(), calls = 0;
+  const locks = {request(name, play) { calls++; return queue = queue.then(play); }};
+  for (const tab of [a,b]) tab.env.window.navigator = {locks};
+  for (const tab of [a,b,other]) tab.env.render(tab.data);
+  await flushAudio();
+  assert.equal(calls, 2);
+  assert.equal(a.tones.length + b.tones.length, 2);
+  assert.equal(other.tones.length, 2);
+  const reload = await soundPage(storage);
+  reload.env.render(reload.data);
+  await flushAudio();
+  assert.equal(reload.tones.length, 0);
+  reload.env.render({...reload.data, time_request: null});
+  const next = {...extra, id: "a".repeat(32)};
+  reload.env.render({...reload.data, time_request: next});
+  await flushAudio();
+  assert.equal(reload.tones.length, 2);
+  assert.deepEqual([...storage.values()], [next.id]);
+});
+
+test("hidden, expired and resolved requests stay silent, including a decision during audio startup", async () => {
+  const {env, fields, data, tones} = await soundPage();
+  env.document.hidden = true;
+  env.renderTimeRequest(data);
+  env.document.hidden = false;
+  env.renderTimeRequest({...data, time_request: {...extra, seconds_left: 0}});
+  await flushAudio();
+  assert.equal(tones.length, 0);
+  data.time_request.id = "d".repeat(32);
+  env.render(data);
+  await fields.decline.handlers.click();
+  await flushAudio();
+  assert.equal(tones.length, 0);
+  assert.equal(fields["time-request"].open, false);
+});
+
+test("a blocked alert never waits for a later tap, and the next request can still chime", async () => {
+  const {env, fields, data, tones} = await soundPage();
+  let release;
+  const original = env.window.AudioContext.prototype.resume;
+  env.window.AudioContext.prototype.resume = function() {
+    return new Promise(resolve => { release = () => { this.state = "running"; resolve(); }; });
+  };
+  let now = 1000;
+  env.Date = {now: () => now};
+  env.renderTimeRequest(data);
+  assert.ok(fields["time-request"].open);
+  now += 2000;
+  release();
+  await flushAudio();
+  assert.equal(tones.length, 0);
+  env.window.AudioContext.prototype.resume = original;
+  env.document.handlers.click({isTrusted: true});
+  env.renderTimeRequest(data);
+  await flushAudio();
+  assert.equal(tones.length, 0);
+  env.renderTimeRequest({...data, time_request: {...extra, id: "c".repeat(32)}});
+  await flushAudio();
+  assert.equal(tones.length, 2);
+});
+
+test("unavailable browser storage and audio cannot break the request controls", async () => {
+  const {env, fields, data, tones} = await soundPage();
+  Object.defineProperty(env.window, "localStorage", {get() { throw new Error("Disabled"); }});
+  env.render(data);
+  await flushAudio();
+  env.clearTimeRequest();
+  env.render(data);
+  assert.equal(tones.length, 2);
+  env.session(false);
+  env.window.AudioContext = class { constructor() { throw new Error("No audio device"); } };
+  env.session(true);
+  data.time_request.id = "a".repeat(32);
+  env.render(data);
+  await flushAudio();
+  assert.ok(fields["time-request"].open);
+  await fields.approve.handlers.click();
+  assert.equal(fields["time-request"].open, false);
+  assert.equal(tones.length, 2);
+});
+
+test("requests use the authenticated dashboard, preserve the deadline and leave emergency controls reachable", async () => {
+  const {env, fields, data} = await app();
+  let now = 10000;
+  env.Date = {now: () => now};
+  const dialog = fields["time-request"];
+  data.time_request = extra;
+  env.renderTimeRequest(data);
+  assert.ok(dialog.open);
+  assert.equal(fields["request-time"].textContent, "18:45");
+  assert.equal(fields["request-title"].textContent, "Test asked for 15 extra minutes");
+  assert.equal(fields["request-balance"].textContent, "00:05:00");
+  assert.equal(fields["request-countdown"].textContent, "15:00");
+  assert.match(fields["request-hours"].textContent, /21:00/);
+  assert.ok(html.indexOf('id="approve"') < html.indexOf('id="decline"'));
+  const css = read("parent.css");
+  assert.match(css, /\.request-actions \{[^}]+repeat\(2,[^}]+gap: clamp\(1\.25rem, 6vw, 3rem\); margin-top: 2rem;/);
+  assert.match(css, /\.request-actions button \{ min-height: 3rem;/);
+  now += 45000;
+  dialog.handlers.cancel({preventDefault() {}});
+  assert.equal(dialog.open, false);
+  assert.match(fields["review-request"].textContent, /14:15/);
+  env.renderTimeRequest(data);
+  assert.equal(dialog.open, false);
+  fields["review-request"].handlers.click();
+  assert.equal(dialog.open, true);
+  assert.equal(fields["request-countdown"].textContent, "14:15");
+  env.session(false);
+  assert.equal(dialog.open, false);
+  assert.equal(fields["request-title"].textContent, "");
+  env.renderTimeRequest(data);
+  assert.equal(dialog.open, false);
+  env.session(true);
+  data.time_request = {...extra, seconds_left: 60, window_left: 300};
+  env.renderTimeRequest(data);
+  assert.equal(fields["request-countdown"].textContent, "01:00");
+  assert.match(fields["request-hours"].textContent, /too little time/);
+  env.renderTimeRequest({...data, time_request: {...extra, window_left: 0}});
+  assert.match(fields["request-hours"].textContent, /Outside allowed hours/);
+  now += 60000;
+  env.requestTick();
+  assert.equal(dialog.open, false);
+  env.renderTimeRequest(data);
+  assert.equal(dialog.open, false);
+});
+
+test("decisions submit only the request ID, disable duplicate clicks and ignore a stale status response", async () => {
+  for (const action of ["approve", "decline"]) {
+    const {env, data, fields} = await app();
+    data.time_request = extra;
+    env.render(data);
+    const posts = [];
+    env.fetch = async (path, options) => {
+      if (path === "/api/action") posts.push(JSON.parse(options.body));
+      return {ok: true, json: async () => data};
+    };
+    const result = fields[action].handlers.click();
+    assert.ok(fields.approve.disabled && fields.decline.disabled);
+    await fields.approve.handlers.click();
+    await result;
+    assert.deepEqual(posts, [{action, value: extra.id}]);
+    assert.equal(fields["time-request"].open, false);
+    env.render({...data, time_request: {...extra, id: "a".repeat(32)}});
+    assert.equal(fields["time-request"].open, true);
+    env.render({...data, time_request: null});
+    assert.equal(fields["time-request"].open, false);
+  }
+});
+
+test("a late parent action after session timeout clears all request UI", async () => {
+  const {env, data, fields} = await app();
+  data.time_request = extra;
+  env.render(data);
+  env.fetch = async () => ({ok: false, status: 401, json: async () => ({error: "Expired"})});
+  await fields.approve.handlers.click();
+  assert.equal(fields["time-request"].open, false);
+  assert.equal(fields["review-request"].hidden, true);
+  assert.equal(fields.login.hidden, false);
+  assert.equal(fields.dashboard.hidden, true);
 });
 
 test("weekly and quick actions reject non-digits, pasted line breaks and invalid bounds", async () => {

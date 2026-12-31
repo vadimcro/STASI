@@ -22,6 +22,24 @@ def frame(state="active", **changes):
 
 
 class TrayArtTests(unittest.TestCase):
+    def test_child_can_queue_only_one_allowed_duration_until_response(self):
+        feed = TrayFeed()
+        feed.thread = Mock()
+        feed.update(frame(request_status=""), 0)
+        for invalid in (True, -10, 0, "15", 15.0, 60, {"action": "approve"}):
+            feed.ask(invalid)
+            self.assertFalse(feed.sending)
+        for minutes in (5, 10, 15, 30):
+            feed.ask(minutes)
+            feed.ask(15)
+            self.assertEqual(feed.take_request(), minutes)
+            feed.ask(minutes)
+            self.assertIsNone(feed.take_request())
+            feed.update(frame(request_status="Awaiting parent’s response"), 1)
+            feed.ask(5)
+            self.assertFalse(feed.sending)
+            feed.update(frame(request_status=""), 2)
+
     def test_monitor_mask_and_clock_details_at_native_sizes(self):
         for size in (16, 20, 24, 28, 30, 32, 36, 48, 64):
             with self.subTest(size=size):
@@ -174,12 +192,32 @@ class TrayWindowsTests(unittest.TestCase):
                 self.assertTrue(handle)
                 self.assertTrue(shell.destroy_icon(handle))
         with patch.object(shell.win, "register_class", return_value=1), patch.object(
-            shell.win, "create_window", side_effect=[100, 101, 102, 103],
+            shell.win, "create_window", side_effect=[100, 101, 102, 103, 105, 110, 115, 130],
         ) as create:
             self.popup.create()
             request = next(args for args, _ in create.call_args_list if args[2] == "Request extra time")
             self.assertTrue(request[3] & 0x08000000)
             self.assertFalse(request[3] & 0x10000)
+
+    def test_picker_cancel_and_send(self):
+        s, popup = self.shell, self.popup
+        popup.buttons.update({n: 100 + n for n in s.CHOICES})
+        popup.visible, popup.request_status = True, ""
+        popup.view = self.feed.view = child_view(frame(request_status=""), 0)
+        with patch.multiple(s, set_text=Mock(), enable_window=Mock(), focus=Mock()), patch.multiple(
+            s.win, show_window=Mock(), invalidate=Mock(),
+        ):
+            popup._click(REQUEST)
+            self.assertEqual(popup.selection, 15)
+            popup._click(SWITCH)
+            self.assertIsNone(popup.selection)
+            self.assertFalse(self.feed.sending)
+            popup._click(REQUEST)
+            popup._click(30)
+            popup._click(REQUEST)
+            self.assertEqual(self.feed.take_request(), 30)
+            self.assertEqual(popup.request_status, "Sending…")
+            self.assertIsNone(popup.selection)
 
     def test_owner_draw_pixels_in_a_windows_memory_bitmap(self):
         import ctypes as c

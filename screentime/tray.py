@@ -2,12 +2,14 @@
 # Date: 2026-12-28
 # Author: Vadim K.Riez
 
-"""Read-only child view. Only the service measures time or decides access."""
+"""The child can ask for extra minutes. Only the service measures time or decides access."""
 from dataclasses import dataclass
 from math import ceil
 from threading import Event, Thread
+from queue import Empty, Full, Queue
 
 from .model import DAYS
+from .parent_controls import REQUEST_MINUTES
 
 
 CHILD_TITLE = "SCREEN TIME"
@@ -46,6 +48,7 @@ class TrayView:
     color: str
     internet: str
     week: tuple
+    request_status: str
 
     @property
     def schedule(self):
@@ -96,7 +99,7 @@ def child_view(packet, now):
         " ".join(data["name"].split()), DAYS[data["today"]], clock(data["remaining"]),
         clock(data["used"]), clock(data["allowance"]),
         min(1, data["remaining"] / max(1, data["allowance"])), status, color,
-        NETWORK[data["network"]], week,
+        NETWORK[data["network"]], week, data.get("request_status", "Requests disabled"),
     )
 
 
@@ -109,12 +112,36 @@ class TrayFeed:
         self.status = None
         self.stop = Event()
         self.thread = None
+        self.requests = Queue(maxsize=1)
+        self.in_flight = False
+
+    @property
+    def sending(self):
+        return self.in_flight or not self.requests.empty()
+
+    def ask(self, minutes):
+        if (self.locked or not self.view or self.view.request_status or self.sending
+                or type(minutes) is not int or minutes not in REQUEST_MINUTES):
+            return
+        try:
+            self.requests.put_nowait(minutes)
+        except Full:
+            return
+
+    def take_request(self):
+        try:
+            minutes = self.requests.get_nowait()
+        except Empty:
+            return None
+        self.in_flight = True
+        return minutes
 
     def update(self, packet, now):
         if self.stop.is_set():
             return
         try:
             self.view = child_view(packet, now)
+            self.in_flight = False
             if self.thread is None:
                 self.status = "Starting"
                 worker = Thread(target=self._run, name="Child tray", daemon=True)

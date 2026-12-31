@@ -43,7 +43,7 @@ def notify(notice, *, final=False):
         import winsound
         if final or notice.until_closed or notice.title == "Active time is up":
             sound = winsound.MB_ICONHAND
-        elif notice.tone in ("extra_time", "lifted") or notice.title == "Network access restored":
+        elif notice.tone in ("extra_time", "approved", "lifted") or notice.title == "Network access restored":
             sound = winsound.MB_ICONASTERISK
         else:
             sound = winsound.MB_ICONEXCLAMATION
@@ -141,8 +141,12 @@ def _loop(channel, desktop, tray=None):
             elif not finished and not grace_ended:
                 time.sleep(0.025)
                 continue
-            channel.write({"signals": asdict(signals), "closed": finished, "presented": presented,
-                           "checks": checks})
+            message = {"signals": asdict(signals), "closed": finished, "presented": presented, "checks": checks}
+            if tray is not None:
+                minutes = tray.take_request()
+                if minutes is not None and not desktop.locked:
+                    message["request_minutes"] = minutes
+            channel.write(message)
             checks = None
             presented = None
             sent_at = now

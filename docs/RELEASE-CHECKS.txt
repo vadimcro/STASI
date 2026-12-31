@@ -1,4 +1,4 @@
-STASI v0.14.3  |  Windows x64 release checklist
+STASI v0.15.2  |  Windows x64 release checklist
 
 Test on one PC first. No PowerShell commands are needed.
 Save work in the child's account before any test that could sign it out.
@@ -11,7 +11,7 @@ This releases the service's network rules and stops automatic startup.
 [ ] Sign in as Admin. Close the old Admin panel. Extract the entire new ZIP
     into a fresh folder under Admin's account. Open STASI and
     double-click "Open STASI Admin.cmd". Approve Windows elevation.
-[ ] Confirm STASI v0.14.3 appears once in the title bar. Open it again. Only one
+[ ] Confirm STASI v0.15.2 appears once in the title bar. Open it again. Only one
     Admin window should remain. Select the child's display name, e.g. Alex.
 [ ] Check Weekly schedule and LAN dashboard. The local editor, Save, password
     controls, Export certificate and Stop and restore should still be present.
@@ -38,16 +38,16 @@ CHILD TRAY CHECKS
 [ ] At normal and enlarged display scaling, check both icons for smooth
     edges and clear hands. Open the popup with a mouse. Both bottom buttons
     should have clean rounded corners, equal height and no inset rectangle.
-    Press Tab twice to check the rounded focus cue on Close and Weekly
-    schedule. Click Weekly schedule and check that the cue disappears.
+    Press Tab to check the focus cue on each available button.
+    Click Weekly schedule and check that the cue disappears.
 [ ] Left-click the icon. Compare the time remaining and hours with the parent
     dashboard. Keep the popup in front for 15 seconds. Time should pause.
     Close with Esc, the X and a click outside. Return to a game and check
     that the timer resumes and the hover text updates.
 [ ] Right-click the icon for Weekly schedule. All seven days must fit.
     Check the highlighted day, hours, time and action. Israel starts Sunday.
-    Go back to today. Request extra time stays grey and does nothing on
-    both screens, including with Tab and Enter.
+    With LAN access enabled, open Request extra time from each view.
+    Check the four choices, Tab and Enter. Cancel should send nothing.
 [ ] Leave the panel open. Add two minutes from a parent device. Today's
     allowance and balance should increase, while the week stays the same.
     Subtract the same amount. Save a change to tomorrow's hours and check
@@ -61,13 +61,54 @@ CHILD TRAY CHECKS
     Look for a single working icon again. If missing, record the Child tray
     line in Admin > Diagnostics and any related errors in the event log.
 
+EXTRA TIME REQUESTS AND DASHBOARD CHIME (v0.15.2)
+
+[ ] Test while the child has plenty of time and no unsaved work. Open the
+    same child's dashboard on two parent devices. Leave one signed out.
+    Click or tap the signed-in dashboard once to prepare browser audio.
+    Request 15 minutes from the tray. Check that a second request is blocked.
+[ ] Check the signed-in dashboard. Look for the correct name, local request
+    time, amount, balance and countdown. Approve should be left of Decline.
+    There should be space between the buttons and above both, even on a phone.
+    Expect one short two-tone chime when the card appears. Let the page
+    refresh automatically several times. There should be no repeat.
+    Check that the other device shows and plays nothing before login.
+    After sign-in, it should chime once and show the remaining time on the original countdown.
+[ ] Refresh the first dashboard and open the same address in another tab
+    of that browser. The pending request should appear silently in both.
+    Press Esc and choose Review. No second chime should play.
+[ ] Tap the backdrop or press Esc. Confirm the controls are usable. Choose
+    Review. Approve on one device and immediately try on the other. Only one
+    grant should appear in the balance, Event log and Usage statistics.
+    Expect a blue approval notice on the child's active desktop. Both dialogs
+    should disappear on the next refresh. The closing time stays the same.
+[ ] Send another request while the first device's dashboard is in a
+    background tab. Expect a single chime there when you return to the
+    still-pending request. Decline. Check the pale orange notice, unchanged
+    balance and 15-minute wait in the tray. Restart Windows during the wait.
+    Check that the remaining wait continues.
+[ ] Once available, request 5 minutes. Restart Windows and check the original
+    deadline. Leave the parent tab idle for over 10 minutes. Sign back in
+    before the 15 minutes end. Check that the countdown has not restarted.
+    Let it expire. Look for a grey notice, an expiry log entry, no grant
+    and a five-minute wait. No device should receive a push notification.
+[ ] Near closing, save all work. Request more time than the remaining
+    scheduled hours allow. Check the warning before approving. Verify
+    closing time still applies. Restore any schedule changes.
+[ ] During the planned Kill Switch test, leave a request pending. Confirm
+    it is cancelled and cannot be approved. Resume as Scheduled afterwards.
+
 2. DASHBOARD AND MINUTES
 
-[ ] Confirm the browser title and heading read STASI v0.14.3. The logo
+[ ] Confirm the browser title and heading read STASI v0.15.2. The logo
     should grow to 110%, settle smoothly to 100% without a second bounce
     and hold still for one second. Reduced motion can show a still image.
     In Android portrait, check the stopwatch, monitor and calendar keep
     their proportions and the controls need no sideways scrolling.
+[ ] On a laptop, compare Active time left, Current Status and Local date.
+    The three labels, bold values and captions should align row by row.
+    Check the bold values are the same size. Resize the window and check
+    a long status can wrap without clipping or shifting just one caption.
 [ ] Switch between Roblox and Firefox. Allow a few seconds after each switch.
     Check Current Status shows the timer state and the right app name.
     After 30 seconds without input, expect AFK and Foreground app.

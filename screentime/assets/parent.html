@@ -24,15 +24,37 @@
     <div id="dashboard" hidden>
       <section class="overview" aria-label="Current status">
        <div class="summary">
-        <div><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8.75"/><path d="M9 1.5h6M12 9v5h4"/></svg><div><p class="label">Active time left</p><output id="remaining">—</output><p id="used">—</p></div></div>
-        <div class="current-status"><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4M5 10h3l2-4 3 8 2-4h4"/></svg><div><p class="label">Current Status</p><p class="value" id="activity">—</p><p id="current-app">—</p></div></div>
-        <div><svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="18" rx="2.5"/><path d="M6 1.5v5m12-5v5M2 10h20"/></svg><div><p class="label">Local date</p><p class="value" id="local-date">—</p><p id="time-zone">—</p></div></div>
+        <div>
+          <svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8.75"/><path d="M9 1.5h6M12 9v5h4"/></svg>
+          <div>
+            <p class="label">Active time left</p>
+            <output class="value" id="remaining">—</output>
+            <p class="detail" id="used">—</p>
+          </div>
+        </div>
+        <div>
+          <svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4M5 10h3l2-4 3 8 2-4h4"/></svg>
+          <div>
+            <p class="label">Current Status</p>
+            <p class="value" id="activity">—</p>
+            <p class="detail" id="current-app">—</p>
+          </div>
+        </div>
+        <div>
+          <svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="18" rx="2.5"/><path d="M6 1.5v5m12-5v5M2 10h20"/></svg>
+          <div>
+            <p class="label">Local date</p>
+            <p class="value" id="local-date">—</p>
+            <p class="detail" id="time-zone">—</p>
+          </div>
+        </div>
        </div>
        <div id="status-strip" role="status" aria-atomic="true" hidden>
          <svg viewBox="0 0 24 24" aria-hidden="true"><path id="status-symbol"/></svg>
          <div><strong id="status-label"></strong><p id="status"></p></div>
        </div>
       </section>
+      <button type="button" id="review-request" class="quiet" hidden></button>
       <section class="surface controls-panel">
         <img class="control-logo" src="/logo.png" alt="" width="86" height="129">
         <h2>Parent controls</h2>
@@ -110,6 +132,23 @@
       <section class="surface"><div class="section-heading"><h2>Dashboard access</h2><button id="open-password" title="Change the password used to sign in to this dashboard." class="quiet" type="button">Change password</button></div></section>
     </div>
   </main>
+  <dialog id="time-request" aria-labelledby="request-title" aria-describedby="request-hours">
+    <div class="request-heading">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      Extra time request · <span id="request-time"></span>
+    </div>
+    <h2 id="request-title" tabindex="-1" autofocus></h2>
+    <div class="request-timing">
+      <p>Active time left<strong id="request-balance"></strong></p>
+      <p>Expires in<strong id="request-countdown" role="timer"></strong></p>
+    </div>
+    <p id="request-hours"></p>
+    <p id="request-error" role="alert"></p>
+    <div class="request-actions">
+      <button type="button" id="approve" class="lighter">Approve</button>
+      <button type="button" id="decline" class="danger">Decline</button>
+    </div>
+  </dialog>
   <dialog id="confirm">
     <form id="confirm-form">
       <h2 id="confirm-title">Confirm change</h2>

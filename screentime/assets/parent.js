@@ -23,6 +23,12 @@ let eventsVersion = 0;
 let lastTouch = -5000;
 let latestStats = null;
 let activeReportDay = null;
+let timeRequest = null;
+let resolvedRequest = null;
+let deciding = false;
+let requestAudio = null;
+let lastPresentedId = null;
+const chimeKey = "stasi.lastRequestChime";
 const revealTimers = new Map();
 
 async function request(path, data) {
@@ -54,6 +60,11 @@ function session(enabled) {
   el("login").hidden = enabled;
   el("logout").hidden = !enabled;
   if (!enabled) {
+    clearTimeRequest();
+    if (requestAudio) {
+      requestAudio.close().catch(() => {});
+      requestAudio = null;
+    }
     if (el("confirm").open) el("confirm").close();
     if (el("password-dialog").open) el("password-dialog").close();
     el("title").textContent = "Parent dashboard";
@@ -242,6 +253,177 @@ function renderStatus(data) {
   showStatus("normal", "On schedule", hours);
 }
 
+// Unlock audio during sign-in or a user gesture in an already signed-in tab.
+// No sound is scheduled here: a later click must never replay a blocked alert.
+async function prepareRequestAudio() {
+  try {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    if (!requestAudio || requestAudio.state === "closed") requestAudio = new Audio();
+    if (requestAudio.state !== "running") await requestAudio.resume();
+  } catch {
+    // Audio is optional. Browser policy and missing output devices must not block sign-in.
+  }
+}
+for (const eventName of ["click", "keydown"]) {
+  document.addEventListener(eventName, event => {
+    if (signedIn && event.isTrusted && requestAudio?.state !== "running") prepareRequestAudio();
+  }, {capture: true, passive: true});
+}
+
+function claimRequestChime(id) {
+  // Store only the last opaque ID for this dashboard origin, never the request details.
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try {
+      const store = window[name];
+      if (store.getItem(chimeKey) === id) return false;
+      store.setItem(chimeKey, id);
+      return true;
+    } catch {
+      // With storage disabled, lastPresentedId still prevents repeats in this page.
+    }
+  }
+  return true;
+}
+
+function playRequestChime(audio) {
+  const start = audio.currentTime;
+  for (const [frequency, offset, length] of [[660, 0, .43], [880, .30, .68]]) {
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    const at = start + offset;
+    tone.frequency.setValueAtTime(frequency, at);
+    volume.gain.setValueAtTime(0, at);
+    volume.gain.linearRampToValueAtTime(.14, at + .015);
+    volume.gain.exponentialRampToValueAtTime(.035, at + .16);
+    volume.gain.exponentialRampToValueAtTime(.0001, at + length);
+    tone.connect(volume);
+    volume.connect(audio.destination);
+    tone.start(at);
+    tone.stop(at + length);
+  }
+}
+
+async function announceRequest(item) {
+  if (lastPresentedId === item.id) return;
+  lastPresentedId = item.id;
+  // Give a newly created context a moment to start, without queuing sound for later.
+  const until = Math.min(item.deadline, Date.now() + 500);
+  if (requestAudio?.state !== "running") {
+    await Promise.race([prepareRequestAudio(), new Promise(resolve => setTimeout(resolve, 500))]);
+  }
+  const play = () => {
+    if (!signedIn || document.hidden || deciding || timeRequest !== item || item.minimized ||
+        !el("time-request").open || Date.now() >= until || requestAudio?.state !== "running") return;
+    if (claimRequestChime(item.id)) playRequestChime(requestAudio);
+  };
+  // Serialize the storage check across visible windows of the same browser profile.
+  const locks = window.navigator?.locks;
+  if (locks) await locks.request(chimeKey, play);
+  else play();
+}
+
+function clearTimeRequest() {
+  timeRequest = null;
+  if (el("time-request").open) el("time-request").close();
+  el("review-request").hidden = true;
+  for (const id of ["request-title", "request-time", "request-balance", "request-countdown",
+                    "request-hours", "request-error", "review-request"]) el(id).textContent = "";
+}
+
+function requestTick() {
+  if (!timeRequest) return;
+  const left = Math.ceil((timeRequest.deadline - Date.now()) / 1000);
+  if (left <= 0) {
+    resolvedRequest = timeRequest.id;
+    clearTimeRequest();
+    return;
+  }
+  const timer = duration(left).slice(3);
+  el("request-countdown").textContent = timer;
+  if (timeRequest.minimized) el("review-request").textContent = timeRequest.caption + " · Review (" + timer + ")";
+}
+
+function renderTimeRequest(data) {
+  const item = data.time_request;
+  if (!signedIn || document.hidden || !item || item.id === resolvedRequest) {
+    if (timeRequest) clearTimeRequest();
+    return;
+  }
+  const deadline = Date.now() + item.seconds_left * 1000;
+  if (timeRequest?.id !== item.id) {
+    clearTimeRequest();
+    const caption = (data.child_name || data.device) + " asked for " + item.minutes + " extra minutes";
+    timeRequest = {id: item.id, deadline, caption, minimized: false};
+    el("request-title").textContent = caption;
+    el("request-time").textContent = item.time;
+  }
+  // Polls and reopening the dialog must never restart the 15-minute clock.
+  timeRequest.deadline = Math.min(timeRequest.deadline, deadline);
+  requestTick();
+  if (!timeRequest) return;
+  el("request-balance").textContent = duration(data.remaining);
+  const limited = item.window_left < data.remaining + item.minutes * 60;
+  const end = timeField(item.closing);
+  el("request-hours").textContent = !item.window_left
+    ? "Outside allowed hours. Approval adds minutes but won’t unlock the PC."
+    : limited ? "The schedule ends at " + end + ". There may be too little time to use all the minutes."
+    : "Approval adds time for today. The schedule still ends at " + end + ".";
+  el("request-hours").classList.toggle("warning", limited);
+  if (!deciding && !timeRequest.minimized && el("splash").hidden && !el("time-request").open
+      && !el("confirm").open && !el("password-dialog").open) {
+    el("time-request").showModal();
+    announceRequest(timeRequest).catch(() => {}); // Keep decisions usable even if audio fails.
+  }
+}
+
+// Parents can still reach the emergency controls without deciding the request.
+function minimizeRequest() {
+  if (!timeRequest || deciding) return;
+  timeRequest.minimized = true;
+  el("time-request").close();
+  el("review-request").hidden = false;
+  requestTick();
+}
+el("time-request").addEventListener("cancel", event => { event.preventDefault(); minimizeRequest(); });
+el("time-request").addEventListener("click", event => {
+  if (event.target !== event.currentTarget) return;
+  const box = event.currentTarget.getBoundingClientRect();
+  if (event.clientX < box.left || event.clientX > box.right ||
+      event.clientY < box.top || event.clientY > box.bottom) minimizeRequest();
+});
+el("review-request").addEventListener("click", () => {
+  if (!timeRequest || !signedIn) return;
+  timeRequest.minimized = false;
+  el("review-request").hidden = true;
+  renderTimeRequest(latestStatus);
+});
+
+async function decideTime(action) {
+  requestTick();
+  if (!signedIn || !timeRequest || deciding || !el("time-request").open) return;
+  const value = timeRequest.id;
+  deciding = el("approve").disabled = el("decline").disabled = true;
+  message("request-error", "");
+  try {
+    await request("/api/action", {action, value});
+    resolvedRequest = value;
+    if (timeRequest?.id === value) clearTimeRequest();
+  } catch (error) {
+    if (timeRequest?.id === value) message("request-error", error.message, true);
+  } finally {
+    deciding = el("approve").disabled = el("decline").disabled = false;
+    await refresh();
+  }
+}
+for (const action of ["approve", "decline"]) el(action).addEventListener("click", () => decideTime(action));
+setInterval(requestTick, 500);
+document.addEventListener("visibilitychange", () => {
+  // Revalidate the session after the browser has suspended a background tab.
+  if (document.hidden) clearTimeRequest();
+  else refresh();
+});
+
 function render(data) {
   if (data.remaining === undefined) return;
   const zoneChanged = latestStatus && latestStatus.time_zone !== data.time_zone;
@@ -258,6 +440,7 @@ function render(data) {
   const icon = app && Object.hasOwn(games, app.toLowerCase()) ? "🎮 " : "";
   el("current-app").textContent = app ? `${description}: ${icon}${friendlyApp(app)}` : "No foreground app";
   renderStatus(data);
+  renderTimeRequest(data);
   renderSchedule(data);
   if (zoneChanged) loadStats();
 }
@@ -317,6 +500,7 @@ el("login").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = event.currentTarget.querySelector("button[type=submit]");
   if (button.disabled) return;
+  prepareRequestAudio();
   const input = el("login-password");
   const password = input.value;
   input.value = "";

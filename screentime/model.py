@@ -79,7 +79,8 @@ class Notice:
     @property
     def palette(self):
         if self.tone is not None:
-            return {"extra_time": 3, "lifted": 4, "curfew": 5, "cutoff": 6}[self.tone]
+            return {"extra_time": 3, "lifted": 4, "curfew": 5, "cutoff": 6,
+                    "approved": 3, "declined": 6, "expired": 7}[self.tone]
         if self.blocked:
             return 1
         return 2 if self.until_closed else 0

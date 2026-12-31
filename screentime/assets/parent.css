@@ -23,15 +23,36 @@ h2 { font-size: 1.25rem; margin-bottom: 0.8rem; }
 .surface, .overview { background: var(--surface); border: 1px solid var(--line); border-radius: 0.8rem; margin-bottom: 1rem; }
 .surface { padding: 1.2rem; }
 .overview { overflow: hidden; }
-.summary { background: #e0eee5; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.summary > div { padding: 1.2rem; }
+.summary {
+  background: #e0eee5;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 1fr);
+}
+.summary > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  /* Share the three text rows so wrapping a status moves every caption together. */
+  grid-row: span 3;
+  grid-template-rows: auto 1fr auto;
+  grid-template-rows: subgrid;
+  align-items: start;
+  column-gap: .9rem;
+  padding: 1.2rem;
+}
 .summary > div + div { border-left: 1px solid #bacfc1; }
-.summary .label { color: #3e5b4c; }
-.summary .value, #remaining { display: block; font-weight: 750; font-size: clamp(1.22rem, 3.6vw, 1.85rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-#time-zone, #used, #current-app { font-size: 0.91rem; color: #3e5b4c; }
-.summary > div > div { min-width: 0; }
-#current-app { font-weight: 600; overflow-wrap: anywhere; }
-#activity { font-size: clamp(1.25rem, 2.2vw, 1.45rem); line-height: 1.2; margin-block: .4rem; text-wrap: balance; }
+.summary > div > div { display: contents; }
+.summary .label, .summary .detail { color: #3e5b4c; overflow-wrap: anywhere; }
+.summary .detail { font-size: .91rem; }
+.summary .value {
+  display: block;
+  font-size: clamp(1.22rem, 2.55vw, 1.72rem);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  padding-block: .3rem;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
 .login { max-width: 24rem; margin-inline: auto; }
 .login > button { margin-top: 1rem; }
 label { display: block; font-weight: 650; margin-bottom: 0.3rem; }
@@ -73,9 +94,25 @@ pre { background: #eff4f0; border: 1px solid var(--line); padding: 0.85rem; over
 dialog { border: 1px solid var(--line); border-radius: 0.8rem; color: inherit; background: var(--surface); width: min(28rem, 100% - 2rem); padding: 1.2rem; }
 dialog::backdrop { background: #12281ed1; }
 dialog form > p, dialog .actions { margin-block: 0.7rem; }
+#review-request { width: 100%; margin-bottom: 1rem; overflow-wrap: anywhere; }
+#time-request {
+  width: min(30rem, 100% - 1.5rem); padding: clamp(1.1rem, 5vw, 2rem);
+  border: 0; border-radius: 1rem; box-shadow: 0 1rem 4rem #10271e30;
+}
+#time-request::backdrop { background: rgb(15 34 26 / 52%); }
+.request-heading { display: flex; gap: .4rem; align-items: center; color: var(--green); font-weight: 650; font-size: .92rem; }
+.request-heading svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#request-title { margin: 1rem 0 1.35rem; line-height: 1.27; font-size: clamp(1.35rem, 5vw, 1.65rem); overflow-wrap: anywhere; text-wrap: balance; outline: none; }
+.request-timing { display: grid; grid-template-columns: 1fr 1fr; padding: .9rem 0; border-radius: .65rem; color: #395f4c; background: #e5f0e9; font-size: .88rem; text-align: center; }
+.request-timing p + p { border-left: 1px solid #b7d1c1; }
+.request-timing strong { display: block; font-size: 1.25rem; color: #192b25; font-variant-numeric: tabular-nums; }
+#request-hours { margin-top: 1rem; font-size: .95rem; color: var(--muted); }
+#request-hours.warning { color: #80400c; font-weight: 600; }
+#request-error:not(:empty) { margin-top: .75rem; }
+.request-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(1.25rem, 6vw, 3rem); margin-top: 2rem; }
+.request-actions button { min-height: 3rem; padding-inline: .35rem; }
 @media (max-width: 39rem) {
   .masthead { padding-block: 1.15rem 0.85rem; }
-  .summary > div { padding: 0.8rem; }
   .day { grid-template-columns: 1fr 1fr; gap: 0.55rem; }
   .day strong, .day label:last-child { grid-column: 1 / -1; }
 }
@@ -94,13 +131,12 @@ body.opening { overflow: hidden; }
 }
 .splash img.visible { opacity: 1; }
 .signout { background: #253730; color: #fff; flex-shrink: 0; }
-.summary > div { display: flex; align-items: start; gap: .9rem; }
 .stat-icon {
-  --size: 1.65rem;
+  --size: 1.5rem;
+  grid-row: 1 / span 3;
   flex: 0 0 var(--size);
   width: var(--size);
   height: var(--size);
-  margin-top: .15rem;
   fill: none;
   stroke: #366b55;
   stroke-width: 1.65;
@@ -211,8 +247,6 @@ button.lighter { background: #327259; color: #fff; }
 .period-rows li { display: flex; justify-content: space-between; gap: .4rem 1rem; flex-wrap: wrap; padding-block: .2rem; }
 #events-message { margin-top: .5rem; }
 @media (max-width: 39rem) {
-  .summary > div { gap: .45rem; }
-  .stat-icon { --size: 1.25rem; }
   #status-strip { align-items: start; padding: .75rem .8rem; gap: .45rem; }
   #status-strip svg { width: 1.25rem; height: 1.25rem; margin-top: .08rem; }
   #status-strip > div { display: grid; }
@@ -243,9 +277,19 @@ button.lighter { background: #327259; color: #fff; }
 }
 @media (max-width: 51rem) {
   .summary { grid-template-columns: minmax(0, 1fr); }
-  .summary > div + div { grid-column: 1; border-left: 0; border-top: 1px solid #bacfc1; }
-  .summary > div > div { display: flex; flex: 1; align-items: baseline; flex-wrap: wrap; column-gap: .6rem; }
+  .summary > div { display: flex; grid-row: auto; }
+  .summary > div + div { border-left: 0; border-top: 1px solid #bacfc1; }
+  .summary > div > div { display: flex; min-width: 0; flex: 1; align-items: baseline; flex-wrap: wrap; column-gap: .6rem; }
   .summary .label { margin-right: auto; }
-  #time-zone, #used, #current-app { flex-basis: 100%; }
-  #activity { margin-block: .15rem; }
+  .summary .value { padding-block: .15rem; }
+  .summary .detail { flex-basis: 100%; }
+}
+@media (max-width: 39rem) {
+  .summary > div { padding: .8rem; gap: .45rem; }
+  .stat-icon { --size: 1.25rem; margin-top: .125rem; }
+}
+@media (max-width: 26rem) {
+  /* Give each value its own line when the status would otherwise wrap alone. */
+  .summary > div { padding-block: .6rem; }
+  .summary > div > div { display: block; }
 }

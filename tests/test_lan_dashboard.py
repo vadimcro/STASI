@@ -74,6 +74,48 @@ class ParentDashboardTests(unittest.TestCase):
         self.assertIn('data-save-seconds="25"', page)
         self.assertNotIn("Clear logs", page)
 
+    def test_only_signed_in_parent_can_see_requests_and_decide_by_id(self):
+        item = {"id": "a" * 32, "minutes": 15}
+        self.mailbox.snapshot["time_request"] = item
+        self.assertNotIn("time_request", self.exchange("/api/status")[2])
+        _, cookie, _ = self.exchange("/api/login", {"password": self.password})
+        token = cookie.split(";", 1)[0]
+        self.assertEqual(self.exchange("/api/status", cookie=token)[2]["time_request"], item)
+        for decision in ("approve", "decline"):
+            command = {"action": decision, "value": item["id"]}
+            self.assertEqual(self.exchange("/api/action", command)[0], 401)
+            for bad in (15, "15", item, None, "A" * 32):
+                self.assertEqual(self.exchange("/api/action", command | {"value": bad}, cookie=token)[0], 400)
+            self.assertTrue(self.mailbox.pending.empty())
+            def respond():
+                name, value, future = self.mailbox.pending.get(timeout=3)
+                future.set_result(name + value)
+            worker = Thread(target=respond)
+            worker.start()
+            result = self.exchange("/api/action", command, cookie=token)
+            worker.join(timeout=3)
+            self.assertEqual(result[2]["message"], decision + item["id"])
+
+    def test_four_dashboard_sessions_see_one_request_and_polling_cannot_renew_them(self):
+        item = {"id": "b" * 32, "minutes": 10, "seconds_left": 900}
+        with patch("screentime.lan_dashboard.time.monotonic", return_value=100) as clock:
+            cookies = [self.exchange("/api/login", {"password": self.password})[1].split(";", 1)[0]
+                       for _ in range(4)]
+            self.assertEqual(len(set(cookies)), 4)
+            self.mailbox.snapshot["time_request"] = item
+            clock.return_value = 690
+            for token in cookies:
+                self.assertEqual(self.exchange("/api/status", cookie=token)[2]["time_request"], item)
+            self.exchange("/api/touch", {}, cookie=cookies[0])
+            clock.return_value = 700
+            for token in cookies[1:]:
+                code, _, reply = self.exchange("/api/status", cookie=token)
+                self.assertEqual(code, 401)
+                self.assertNotIn("time_request", reply)
+            self.assertEqual(self.exchange("/api/status", cookie=cookies[0])[2]["time_request"], item)
+            self.mailbox.snapshot["time_request"] = None
+            self.assertIsNone(self.exchange("/api/status", cookie=cookies[0])[2]["time_request"])
+
     def test_https_sign_in_and_authenticated_controls(self):
         self.assertEqual(self.exchange("/api/status")[0], 401)
         self.assertEqual(self.exchange("/api/login", {"password": "wrong"})[0], 403)
