@@ -593,12 +593,13 @@ class Panel:
             minutes, seconds = divmod(reading["remaining"], 60)
             keyboard = "recent" if reading["keyboard"] else "idle"
             mouse = "recent" if reading["mouse"] else "idle"
+            pad = {None: "not detected", True: "recent", False: "idle"}[reading.get("controller")]
             gpu = {None: "unavailable", True: "active", False: "idle"}[reading["gpu_active"]]
             state = METER_STATUS.get(reading["state"], "Activity signal unavailable")
             rows.append(
                 f"{reading['time']}   {reading['app']}\n"
                 f"{state}. {minutes}:{seconds:02d} left.\n"
-                f"Keyboard {keyboard} · Mouse {mouse} · Foreground GPU {gpu}"
+                f"Keyboard {keyboard} · Mouse {mouse} · Controller {pad} · Foreground GPU {gpu}"
             )
         message = "\n\n".join(rows) or "Start protection and use the child’s desktop."
         message_box(self.hwnd, message, "Recent meter readings", 0x40)

@@ -6,17 +6,21 @@
 from .tray import CHILD_TITLE, COLORS
 from .parent_controls import REQUEST_MINUTES
 
-WIDTH, HEIGHT = 420, 414
+WIDTH, HEIGHT = 420, 462
 ICON_SIZE = 24
 INK, MUTED, GREEN = "#182d26", "#53695f", "#206449"
 LINE, WHITE = "#d5e2db", "#ffffff"
-SWITCH, REQUEST, CLOSE = 1, 2, 3
-BUTTONS = {SWITCH: (18, 354, 178, 42), REQUEST: (206, 354, 196, 42), CLOSE: (370, 10, 32, 32)}
+SWITCH, REQUEST, CLOSE, SOUND = 1, 2, 3, 4
+BUTTONS = {SWITCH: (18, 402, 178, 42), REQUEST: (206, 402, 196, 42),
+           CLOSE: (370, 10, 32, 32), SOUND: (18, 352, 384, 38)}
 CHOICES = {minutes: (18 + i % 2 * 198, 148 + i // 2 * 68, 186, 54)
            for i, minutes in enumerate(REQUEST_MINUTES)}
 
 
-def caption(key, weekly, selection=None, status=""):
+def caption(key, weekly, selection=None, status="", sound=True, saving=False, error=False):
+    if key == SOUND:
+        state = "On" if sound else "Off"
+        return "Overlay sounds, " + ("Saving…" if saving else state + (" (save error)" if error else ""))
     if key in CHOICES:
         return f"+{key} min"
     if key == REQUEST and status:
@@ -41,9 +45,21 @@ def placement(work, anchor, dpi):
     return x, y, width, height, scale
 
 
-def draw_button(p, key, weekly, pressed, focused, selection=None, status="Requests disabled"):
+def draw_button(p, key, weekly, pressed, focused, selection=None, status="Requests disabled",
+                sound=True, saving=False, error=False):
     _, _, width, height = CHOICES[key] if key in CHOICES else BUTTONS[key]
-    if key == CLOSE:
+    if key == SOUND:
+        bg = "#e2ece7" if pressed else "#f1f6f3"
+        p.box(0, 0, width, height, GREEN if focused else bg, 9)
+        if focused:
+            p.box(2, 2, width - 4, height - 4, bg, 7, GREEN)
+        label = "Overlay sounds" if not error or saving else "Couldn’t save · Try again"
+        p.text(label, 12, 0, 225, height, 15, INK if not error else "#992f36", 600)
+        p.text("Saving…" if saving else "On" if sound else "Off", 238, 0, 80, height, 14, MUTED, 600, "right")
+        track = GREEN if sound else "#708279"
+        p.box(328, 8, 44, 22, track, 11, bg)
+        p.box(351 if sound else 331, 11, 16, 16, WHITE, 8, track)
+    elif key == CLOSE:
         p.box(0, 0, width, height, WHITE)
         if focused:
             p.box(1, 1, width - 2, height - 2, GREEN, 8)
@@ -72,8 +88,8 @@ def draw_panel(p, view, weekly, selection=None):
     if selection:
         p.text("Request extra time", 20, 60, 380, 34, 23, INK, 700)
         p.text("How many more minutes would you like?", 20, 96, 380, 28, 16, MUTED)
-        p.text(f"Ask for {selection} minutes", 20, 286, 380, 26, 16, GREEN, 650)
-        p.text(f"Today’s hours stay the same ({view.schedule[1]}).", 20, 313, 380, 24, 14, MUTED)
+        p.text(f"Ask for {selection} minutes", 20, 310, 380, 26, 16, GREEN, 650)
+        p.text(f"Today’s hours stay the same ({view.schedule[1]}).", 20, 341, 380, 24, 14, MUTED)
         return
     if weekly:
         p.text("Weekly schedule", 20, 52, 380, 30, 22, INK, 700)

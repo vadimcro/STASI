@@ -49,6 +49,8 @@ class TrayView:
     internet: str
     week: tuple
     request_status: str
+    overlay_sound: bool
+    sound_error: bool
 
     @property
     def schedule(self):
@@ -100,6 +102,7 @@ def child_view(packet, now):
         clock(data["used"]), clock(data["allowance"]),
         min(1, data["remaining"] / max(1, data["allowance"])), status, color,
         NETWORK[data["network"]], week, data.get("request_status", "Requests disabled"),
+        data.get("overlay_sound", True), data.get("sound_error", False),
     )
 
 
@@ -112,12 +115,36 @@ class TrayFeed:
         self.status = None
         self.stop = Event()
         self.thread = None
+        self.sound_changes = Queue(maxsize=1)
+        self.sound_in_flight = False
         self.requests = Queue(maxsize=1)
         self.in_flight = False
 
     @property
     def sending(self):
         return self.in_flight or not self.requests.empty()
+
+    @property
+    def saving_sound(self):
+        return self.sound_in_flight or not self.sound_changes.empty()
+
+    def toggle_sound(self):
+        if self.locked or not self.view or self.saving_sound:
+            return
+        try:
+            self.sound_changes.put_nowait(not self.view.overlay_sound)
+        except Full:
+            pass
+
+    def take_sound_change(self):
+        try:
+            enabled = self.sound_changes.get_nowait()
+        except Empty:
+            return None
+        if self.locked:
+            return None
+        self.sound_in_flight = True
+        return enabled
 
     def ask(self, minutes):
         if (self.locked or not self.view or self.view.request_status or self.sending
@@ -141,6 +168,7 @@ class TrayFeed:
             return
         try:
             self.view = child_view(packet, now)
+            self.sound_in_flight = False
             self.in_flight = False
             if self.thread is None:
                 self.status = "Starting"

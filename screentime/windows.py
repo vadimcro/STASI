@@ -11,6 +11,7 @@ import os
 import re
 import time
 
+from .controller import ControllerMonitor
 from .model import Signals
 
 USER = c.WinDLL("user32", use_last_error=True)
@@ -222,6 +223,11 @@ class Gpu:
         self.counter = w.HANDLE()
 
 
+def _controller_target():
+    window = foreground_window() or 0
+    return window, pid_of(window)
+
+
 class Desktop:
     """All Win32 messages and sampling run on the interactive thread."""
 
@@ -233,6 +239,7 @@ class Desktop:
         self.class_name = self.CLASS + "InitiallyTopmost" if initially_topmost else self.CLASS
         self.hwnd = None
         self.gpu = None
+        self.controller = None
         self.composed = composed
         self.renderer = None
         self.session_registered = False
@@ -275,6 +282,8 @@ class Desktop:
                 if not register_input(devices, len(devices), c.sizeof(RawDevice)):
                     raise c.WinError(c.get_last_error())
                 self.gpu = Gpu()
+                self.controller = ControllerMonitor(_controller_target)
+                self.controller.start()
             self.session_registered = bool(register_session(self.hwnd, 0))
         except BaseException:
             self.close()
@@ -330,6 +339,8 @@ class Desktop:
             return 0
         elif message == WM_WTSSESSION_CHANGE and param in (WTS_SESSION_LOCK, WTS_SESSION_UNLOCK):
             self.locked = param == WTS_SESSION_LOCK
+            if self.controller:
+                self.controller.reset(self.locked)
             self.key_at = self.mouse_at = None
             if self.locked:
                 self.hide()
@@ -360,10 +371,12 @@ class Desktop:
             # game the service waits for the child to close during save grace.
             return Signals(foreground="STASI", window=window, exempt=True)
         excepted = self.name.lower() in EXEMPT
+        connected, last = self.controller.sample((window, pid), time.monotonic())
         return Signals(
             foreground=self.name, window=window, pid=pid, keyboard_at=self.key_at,
             mouse_at=self.mouse_at, gpu=self.gpu.collect(pid), exempt=excepted,
             online=not window or bool(self.name),
+            controller_connected=connected, controller_at=last,
         )
 
     def show(self, notice, window):
@@ -457,6 +470,8 @@ class Desktop:
         return bool(window and is_window(window) and pid_of(window) == pid)
 
     def close(self):
+        if self.controller:
+            self.controller.close()
         if self.renderer:
             self.renderer.close()
             self.renderer = None

@@ -1,6 +1,6 @@
 # Install STASI on a Windows PC
 
-Download [STASI-v0.15.2-win-x64.zip](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-win-x64.zip) for each monitored PC. The source ZIP and Git bundle are for developers. If STASI is already running, follow the [upgrade steps](#upgrade-from-a-test-build-or-an-older-release).
+Download [STASI-v0.16.0-win-x64.zip](https://github.com/vadimcro/STASI/releases/download/v0.16.0/STASI-v0.16.0-win-x64.zip) for each monitored PC. The source ZIP and Git bundle are for developers. If STASI is already running, follow the [upgrade steps](#upgrade-from-a-test-build-or-an-older-release).
 
 ## Before starting
 
@@ -8,7 +8,7 @@ Download [STASI-v0.15.2-win-x64.zip](https://github.com/vadimcro/STASI/releases/
 - Check the display name carefully. The Windows username or profile folder can have an older name. Select the child's existing sign-in, never the parent administrator.
 - Save open games and documents. Starting protection outside today's allowed hours can trigger a sign-out warning.
 - For a web dashboard, reserve a private IPv4 address for the PC in your router. Have a parent device on the same trusted local subnet. Use a different address for each PC.
-- Use a trusted copy of the release. The ZIP contains executable code and requires administrator rights. To verify the download, open PowerShell in the download folder and run `Get-FileHash .\STASI-v0.15.2-win-x64.zip -Algorithm SHA256`. Compare the hash with the Windows ZIP entry in the [release checksums](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-SHA256SUMS.txt). Stop if it differs.
+- Use a trusted copy of the release. The ZIP contains executable code and requires administrator rights. To verify the download, open PowerShell in the download folder and run `Get-FileHash .\STASI-v0.16.0-win-x64.zip -Algorithm SHA256`. Compare the hash with the Windows ZIP entry in the [release checksums](https://github.com/vadimcro/STASI/releases/download/v0.16.0/STASI-v0.16.0-SHA256SUMS.txt). Stop if it differs.
 
 ## First installation
 
@@ -36,7 +36,7 @@ For a second child PC, repeat the setup on that PC. Give its bookmark a distinct
 
 ## Check that it works
 
-1. Close the Admin window. Switch to the child account during allowed hours. In a game, try keyboard or mouse input. Leave both idle for 45 seconds and check that the balance stops decreasing after the inactivity interval.
+1. Close the Admin window. Switch to the child account during allowed hours. In a game, try keyboard, mouse or controller input. Leave all devices idle for 45 seconds and check that the balance stops decreasing after the inactivity interval.
 2. On the parent dashboard, check the child's name, today's hours, remaining time and Internet state. Add a minute and look for a light-blue notice. Subtract it again only if doing so will leave enough time.
 3. From the child account, run **Check STASI Protection.cmd** in `C:\Program Files\HomeScreenTimeStage`. It requests permissions without stopping the service or modifying its files. Investigate any CHECK or FAILED lines in **Admin → Diagnostics**.
 4. Save work, restart Windows and sign straight into the child account. The schedule and configured dashboard should return without a parent opening Admin. Check that today's usage is retained.
@@ -49,6 +49,16 @@ Windows Services shows **STASI Parental Controls**. The internal name **HomeScre
 In the child's account, look next to the Windows clock or inside the **^** menu. Hover over the monitor with a small clock and a colored dot to see **SCREEN TIME** and the balance. Left-click for today's time, or right-click for the weekly schedule. Press Esc to close.
 
 The weekly plan shows the usual time for each day. Today's screen includes adjustments from a parent. The timer pauses while the child reads the popup. You can also see the tray's last reported status under **Diagnostics** in the parent account.
+
+## Check controller activity and overlay sounds
+
+1. During allowed hours, keep the game in front and play using only the controller for at least 45 seconds. On a parent device, check for **Counting Active Time** and a decreasing balance.
+2. Leave all controls untouched for 45 seconds while the game keeps rendering. After 30 seconds without input, expect **AFK** and a steady balance. Resume playing to check that the timer restarts.
+3. In the local Admin app, open **Diagnostics → Meter readings**. Find the game by name and time. **Controller recent** and **Foreground GPU active** should appear together during play.
+
+If the controller is **not detected**, reconnect it, wait a few seconds and check **Set up USB game controllers** in Windows. STASI can read devices exposed through XInput or WinMM. A game using a private driver may see a device that STASI cannot detect. If the controller shows **idle**, try a button or move a stick through its full range. On some generic controllers, holding a secondary stick or trigger in one position may register only its initial movement.
+
+In the child's daily or weekly tray view, click **Overlay sounds** and wait for **On** or **Off**. Add a minute from the parent dashboard. The blue notice should appear in either mode. Only the child's notice sound changes. A save error leaves the previous choice in effect. Restart Windows to check that the PC remembers the setting.
 
 ## Request and approve extra time
 
@@ -68,7 +78,7 @@ Tabs in the same browser profile share the last request ID for that dashboard. A
 1. Record the current dashboard URL, schedule, remaining time and active overrides. If Admin reports that usage has not been saved, resolve that warning first. Export the event log if needed. Keep the previous ZIP for recovery.
 2. Close the old Admin panel. Extract the new release into a fresh folder under the parent account. Do not replace files inside Program Files by hand or delete the old data folder.
 3. Run **Open STASI Admin.cmd** from the new extraction. Check the selected child and the saved schedule. Use **Restart protection** if already running, or **Start protection** if stopped. Simply opening the new panel does not install the update.
-4. Reload the existing dashboard bookmark on each parent device. Check that the header reads **STASI v0.15.2** and confirm the child name, balance and certificate. With the same PC, address and intact saved identity, a routine upgrade should reuse the password and certificate.
+4. Reload the existing dashboard bookmark on each parent device. Check that the header reads **STASI v0.16.0** and confirm the child name, balance and certificate. With the same PC, address and intact saved identity, a routine upgrade should reuse the password and certificate.
 5. Reapply any temporary overrides you still want. Explicitly starting or restarting protection clears temporary overrides and enables a previously configured LAN dashboard. A normal Windows reboot preserves active overrides. Same-day adjustments and usage remain attached to the selected account.
 
 ## Stop, recover or return to an earlier build
@@ -76,7 +86,7 @@ Tabs in the same browser profile share the last request ID for that dashboard. A
 - **No dashboard access** — Sign into the parent Windows account. Use **Stop and restore** for immediate local recovery. This stops the service, closes the dashboard listener, disables automatic startup and releases STASI network restrictions. It keeps settings, usage and certificates.
 - **Disable browser access only** — In **LAN dashboard**, press **Disable**. The schedule keeps running. This removes the dashboard firewall rule. A later explicit Start or Restart can re-enable the saved dashboard.
 - **Forgot the dashboard password** — In local Admin, open **LAN dashboard**, confirm the address, enter a new password and choose **Enable or update**. If protection is stopped, **Enable and start** also starts enforcement. A blank password retains the current password on an existing setup.
-- **Need the prior build** — Use **Stop and restore** in v0.15.2 to clear pending requests and waiting periods before going back. Close Admin, extract the saved prior ZIP into a fresh parent folder and use that build's launcher. For v0.13.1 use **Open STASI Admin.cmd**. Confirm the child and schedule before starting. This recovers program files and does not undo schedule or usage changes.
+- **Need the prior build** — Use **Stop and restore** in v0.16.0 to clear pending requests and waiting periods before going back. Close Admin, extract the saved prior ZIP into a fresh parent folder and use that build's launcher. For v0.15.2 use **Open STASI Admin.cmd**. Confirm the child and schedule before starting. This recovers program files and does not undo schedule or usage changes.
 - **Retiring a PC** — Disable the LAN dashboard first, then use **Stop and restore**. Remove its specific trusted certificate on each parent device. Stopping is separate from uninstalling. This release has no automated uninstaller.
 
 Never delete a running service's folder or change system permissions to troubleshoot. Use the parent controls and Diagnostics first.

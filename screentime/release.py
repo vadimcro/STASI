@@ -10,7 +10,7 @@ RUNTIME_FILES = (
     "_socket.pyd", "_ssl.pyd", "_hashlib.pyd", "libssl-3.dll", "libcrypto-3.dll",
 )
 MODULES = (
-    "__init__", "activity_log", "clock_windows", "composition", "dashboard_settings",
+    "__init__", "activity_log", "clock_windows", "composition", "controller", "dashboard_settings",
     "dashboard_setup_windows", "dashboard_tls", "enforcement", "event_log", "filter_windows",
     "lan_dashboard", "model", "parent_controls", "protection_check_windows", "recovery_windows",
     "release", "reliability", "runtime", "service", "session_agent", "session_windows", "staging",

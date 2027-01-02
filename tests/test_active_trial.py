@@ -79,6 +79,34 @@ class SessionAgentTests(unittest.TestCase):
             self.assertNotIn("request_minutes", second)
             self.assertNotIn("action", first)
 
+    def test_sound_toggle_sent_once_and_muting_preserves_visual_notices_and_countdown(self):
+        for final in (False, True):
+            for enabled in (False, True):
+                with self.subTest(final=final, enabled=enabled):
+                    desktop = Mock(locked=False)
+                    desktop.sample.return_value = Signals(window=11, pid=42)
+                    desktop.pump.side_effect = [None, None, StopIteration]
+                    channel = Mock()
+                    channel.read.return_value = {
+                        "state": "active", "target": None,
+                        "notice": None if final else {"title": "Save now", "detail": "Warning", "seconds": 12.5},
+                        "sign_out_deadline": 36 if final else None, "grace_deadline": None,
+                        "tray": {"overlay_sound": enabled},
+                    }
+                    feed = TrayFeed()
+                    feed.view = SimpleNamespace(overlay_sound=not enabled)
+                    feed.toggle_sound()
+                    with patch.object(feed, "update"), patch("screentime.session_agent.notify") as play, patch(
+                        "screentime.session_agent.time.monotonic", side_effect=[10, 11]
+                    ), patch("screentime.session_agent.time.sleep"), self.assertRaises(StopIteration):
+                        _loop(channel, desktop, feed)
+                    first, second = [call.args[0] for call in channel.write.call_args_list]
+                    self.assertIs(first["overlay_sound"], enabled)
+                    self.assertNotIn("overlay_sound", second)
+                    self.assertEqual(second["presented"], "Windows sign-out" if final else "Save now")
+                    desktop.show.assert_called_once()
+                    self.assertEqual(play.call_count, int(enabled))
+
     def test_broken_tray_cannot_suppress_a_warning_or_send_a_parent_action(self):
         desktop = Mock(locked=False)
         desktop.sample.return_value = Signals(window=11, pid=42)
@@ -570,13 +598,62 @@ class IntegratedTrialCases(unittest.TestCase):
         self.wall += timedelta(days=1)
         self.assertEqual(child_view(self.frame(app, 26), 26).today, "Wednesday")
 
+    def test_controller_is_visible_in_diagnostics_and_charged_once(self):
+        app = self.start(weekly=(Day(0, 1440, 60, "network_only"),) * 7)
+        pad = Signals("game.exe", 11, 42, gpu=1, controller_connected=True, controller_at=10)
+        self.frame(app, 10, pad)
+        self.assertEqual(self.frame(app, 11, pad)["tray"]["used"], 300)
+        reading = app.last_status["meter_readings"][-1]
+        self.assertEqual((reading["keyboard"], reading["mouse"], reading["controller"]), (False, False, True))
+        self.assertEqual(self.frame(app, 40, pad)["state"], "afk")
+        self.assertIs(app.last_status["meter_readings"][-1]["controller"], False)
+        self.frame(app, 41, Signals("game.exe", 11, 42, gpu=3))
+        self.assertIsNone(app.last_status["meter_readings"][-1]["controller"])
+
+    def test_overlay_preference_survives_restart_and_new_day_and_is_separate_per_pc(self):
+        app = self.start(weekly=SCHEDULE)
+        self.assertTrue(self.frame(app, 10)["tray"]["overlay_sound"])
+        for invalid in (0, 1, "off", {"stop": True}, [False]):
+            app._frame(10, self.game, None, True, overlay_sound=invalid)
+        app._frame(10, self.game, None, False, overlay_sound=False)
+        self.assertFalse(app.sound_path.exists())
+        muted = app._frame(10, self.game, None, True, overlay_sound=False)
+        self.assertFalse(muted["tray"]["overlay_sound"])
+        self.assertEqual(json.loads(app.sound_path.read_text()), {"enabled": False})
+        self.wall += timedelta(days=1)
+        restarted = self.start(weekly=SCHEDULE)
+        self.assertFalse(self.frame(restarted, 11)["tray"]["overlay_sound"])
+        with patch.object(service, "WEEKLY_STATE", self.weekly_state.with_name("second") / "weekly.json"):
+            write_state(service.WEEKLY_STATE, SCHEDULE, {})
+            other = service.EnforcementService(Event(), stage=True)
+            self.assertTrue(other.overlay_sound)
+        restarted._frame(12, self.game, None, True, overlay_sound=True)
+        self.assertTrue(self.start(weekly=SCHEDULE).overlay_sound)
+
+    def test_overlay_preference_bad_file_or_failed_save_does_not_block_enforcement(self):
+        path = self.weekly_state.with_name("overlay-sound.json")
+        path.write_text('{"enabled": 0}')
+        app = self.start(weekly=SCHEDULE)
+        self.assertTrue(app.overlay_sound)
+        self.assertTrue(app.sound_error)
+        write_json(path, {"enabled": True})
+        app = self.start(weekly=SCHEDULE)
+        with patch.object(service, "write_json", side_effect=OSError("disk unavailable")):
+            packet = app._frame(10, self.game, None, True, overlay_sound=False)
+        self.assertTrue(packet["tray"]["overlay_sound"])
+        self.assertTrue(packet["tray"]["sound_error"])
+        packet = app._frame(11, self.game, None, True, overlay_sound=False)
+        self.assertEqual(packet["state"], "allowance_used")
+        self.assertFalse(packet["tray"]["overlay_sound"])
+        self.assertFalse(packet["tray"]["sound_error"])
+
     def test_view_is_weekly_child_only_and_fits_in_the_protected_pipe(self):
         app = self.start(weekly=(Day(0, 1440, 1440, "network_then_sign_out"),) * 7)
         app.child_name = "🎮" * 128
         packet = self.frame(app, 10)
         self.assertEqual(set(packet["tray"]), {
             "name", "today", "remaining", "used", "allowance", "curfew_in", "network",
-            "paused", "stopped", "restore_in", "week", "request_status",
+            "paused", "stopped", "restore_in", "week", "request_status", "overlay_sound", "sound_error",
         })
         self.assertEqual(len(packet["tray"]["name"]), 32)
         self.assertNotIn(CHILD, json.dumps(packet))

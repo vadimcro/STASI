@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, Mock, patch
 from screentime.model import default_schedule
 from screentime.tray import COLORS, TrayFeed, child_view
 from screentime.tray_art import DARK_INK, LIGHT_INK, monitor_resource, rounded_dib
-from screentime.tray_panel import BUTTONS, CLOSE, REQUEST, SWITCH, draw_button, draw_panel, placement
+from screentime.tray_panel import BUTTONS, CLOSE, REQUEST, SOUND, SWITCH, draw_button, draw_panel, placement
 
 
 def frame(state="active", **changes):
@@ -39,6 +39,37 @@ class TrayArtTests(unittest.TestCase):
             feed.ask(5)
             self.assertFalse(feed.sending)
             feed.update(frame(request_status=""), 2)
+
+    def test_sound_toggle_is_independent_of_requests_and_waits_for_confirmation(self):
+        feed = TrayFeed()
+        feed.thread = Mock()
+        feed.update(frame(), 0)
+        self.assertTrue(feed.view.overlay_sound)
+        feed.toggle_sound()
+        feed.toggle_sound()
+        self.assertIs(feed.take_sound_change(), False)
+        self.assertTrue(feed.saving_sound)
+        self.assertIsNone(feed.take_request())
+        feed.toggle_sound()
+        feed.update(frame(overlay_sound=False, request_status=""), 1)
+        self.assertFalse(feed.saving_sound)
+        feed.toggle_sound()
+        self.assertIs(feed.take_sound_change(), True)
+        feed.update(frame(), 2)
+        feed.locked = True
+        feed.toggle_sound()
+        self.assertIsNone(feed.take_sound_change())
+
+    def test_sound_row_has_separate_space_and_visible_state(self):
+        x, y, width, height = BUTTONS[SOUND]
+        self.assertGreaterEqual(y, 346)
+        self.assertLess(y + height, BUTTONS[SWITCH][1])
+        for enabled in (True, False):
+            painter = Mock()
+            draw_button(painter, SOUND, False, False, True, sound=enabled)
+            self.assertEqual([call.args[0] for call in painter.text.call_args_list],
+                             ["Overlay sounds", "On" if enabled else "Off"])
+            self.assertEqual(painter.box.call_args.args[0], 351 if enabled else 331)
 
     def test_monitor_mask_and_clock_details_at_native_sizes(self):
         for size in (16, 20, 24, 28, 30, 32, 36, 48, 64):
@@ -178,7 +209,7 @@ class TrayWindowsTests(unittest.TestCase):
         self.feed.view = child_view(frame(), 0)
         self.popup = shell.ChildPopup(self.feed)
         self.popup.hwnd = 100
-        self.popup.buttons = {SWITCH: 101, REQUEST: 102, CLOSE: 103}
+        self.popup.buttons = {SWITCH: 101, REQUEST: 102, CLOSE: 103, SOUND: 104}
 
     def test_shell_structures_icons_and_disabled_button(self):
         import ctypes as c
@@ -192,12 +223,28 @@ class TrayWindowsTests(unittest.TestCase):
                 self.assertTrue(handle)
                 self.assertTrue(shell.destroy_icon(handle))
         with patch.object(shell.win, "register_class", return_value=1), patch.object(
-            shell.win, "create_window", side_effect=[100, 101, 102, 103, 105, 110, 115, 130],
+            shell.win, "create_window", side_effect=[100, 101, 102, 103, 104, 105, 110, 115, 130],
         ) as create:
             self.popup.create()
             request = next(args for args, _ in create.call_args_list if args[2] == "Request extra time")
             self.assertTrue(request[3] & 0x08000000)
             self.assertFalse(request[3] & 0x10000)
+
+    def test_sound_button_handles_on_and_off_from_both_views(self):
+        s, popup = self.shell, self.popup
+        popup.visible = True
+        with patch.object(s, "set_text") as label, patch.object(s.win, "invalidate"), patch.object(popup, "_notify", return_value=True):
+            for weekly in (False, True):
+                popup.weekly = weekly
+                popup._message(100, s.WM_COMMAND, SOUND, 104)
+                self.assertIs(self.feed.take_sound_change(), weekly)
+                self.feed.view = child_view(frame(overlay_sound=weekly), 0)
+                self.feed.sound_in_flight = False
+                popup.refresh(10)
+                label.assert_called_with(104, "Overlay sounds, " + ("On" if weekly else "Off"))
+            popup.selection = 5
+            popup._click(SOUND)
+            self.assertIsNone(self.feed.take_sound_change())
 
     def test_picker_cancel_and_send(self):
         s, popup = self.shell, self.popup

@@ -1,5 +1,19 @@
 # STASI changelog
 
+## [v0.16.0](https://github.com/vadimcro/STASI/releases/tag/v0.16.0) · 2 January 2027
+
+### Fixed
+
+- Controller-only gaming could appear as AFK. Recent input from a connected XInput or WinMM controller now counts when the foreground game uses the GPU. The meter counts each interval once, even with simultaneous keyboard, mouse and controller input.
+- The same 30-second inactivity window applies to all three input types. Small stick movements near rest are filtered, and disconnecting the active controller clears its contribution even if another idle controller stays connected.
+
+### Added
+
+- **Diagnostics → Meter readings** now shows whether the controller is recent, idle or undetected alongside keyboard, mouse and foreground GPU activity.
+- **Overlay sounds** in the child's daily and weekly tray views. The switch defaults to On and saves the choice per PC across restarts. Muting keeps the visual warnings, sign-out countdown and parent dashboard chime intact.
+
+[Upgrade from an earlier version](docs/INSTALL.md#upgrade-from-a-test-build-or-an-older-release) · [Compare with v0.15.2](https://github.com/vadimcro/STASI/compare/v0.15.2...v0.16.0)
+
 ## [v0.15.2](https://github.com/vadimcro/STASI/releases/tag/v0.15.2) · 31 December 2026
 
 This stable release includes the changes below since the [v0.13.1 Windows download](https://github.com/vadimcro/STASI/releases/tag/v0.13.1). The intermediate headings show when each feature was introduced.

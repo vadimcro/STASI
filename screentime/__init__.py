@@ -4,5 +4,5 @@
 
 """Windows screen-time protection."""
 
-VERSION = "0.15.2"
+VERSION = "0.16.0"
 APP_NAME = f"STASI v{VERSION}"

@@ -139,6 +139,19 @@ class EnforcementService:
         self.activity_error = None
         if self.parent:
             self.parent.report = self._activity_report
+        self.sound_path = self.state_path.with_name("overlay-sound.json")
+        self.overlay_sound = True
+        self.sound_error = False
+        if self.weekly:
+            try:
+                saved = json.loads(self.sound_path.read_text(encoding="utf-8"))
+                if not isinstance(saved, dict) or type(saved.get("enabled")) is not bool:
+                    raise ValueError("Invalid overlay sound preference")
+                self.overlay_sound = saved["enabled"]
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, RecursionError):
+                self.sound_error = True
         self.controls_path = self.state_path.with_name(CONTROLS_NAME)
         self.controls = read_parent_controls(self.controls_path, self.sid) if self.weekly else DayControls()
         self.request_retry_at = 0
@@ -456,7 +469,8 @@ class EnforcementService:
                                 where = f" over {foreground}" if foreground else ""
                                 self._event(self.clock.at(self.epoch), f"Desktop overlay submitted{where}. {presented}")
                             reply = self._frame(now, Signals(**packet["signals"]), packet.get("closed"), True,
-                                                request_minutes=packet.get("request_minutes"))
+                                                request_minutes=packet.get("request_minutes"),
+                                                overlay_sound=packet.get("overlay_sound"))
                             if self.weekly:
                                 # Only the public file identifier is needed for an access probe.
                                 reply["check_identity"] = self.dashboard.server.credentials.settings.identity if self.dashboard else ""
@@ -666,6 +680,7 @@ class EnforcementService:
             "state": reading.state,
             "keyboard": reading.keyboard_recent,
             "mouse": reading.mouse_recent,
+            "controller": reading.controller_recent if signals.controller_connected else None,
             "gpu_active": None if reading.gpu is None else signals.gpu > 0,
             "remaining": reading.remaining,
         }
@@ -678,7 +693,22 @@ class EnforcementService:
         if len(self.meter_readings) > 6:
             del self.meter_readings[next(iter(self.meter_readings))]
 
-    def _frame(self, now, signals, closed_window, connected, *, missing_logon=None, request_minutes=None):
+    def _set_overlay_sound(self, enabled):
+        # One boolean for this installation, independent of daily policy and requests.
+        if type(enabled) is not bool or enabled == self.overlay_sound and not self.sound_error:
+            return
+        try:
+            write_json(self.sound_path, {"enabled": enabled}, retry_replace=True)
+        except OSError as error:
+            if not self.sound_error:
+                self._event(self.clock.at(self.epoch), f"Could not save overlay sound. {describe_error(error)}")
+            self.sound_error = True
+        else:
+            self.overlay_sound = enabled
+            self.sound_error = False
+
+    def _frame(self, now, signals, closed_window, connected, *, missing_logon=None, request_minutes=None,
+               overlay_sound=None):
         continuous = now - self.last_frame <= 3
         self.last_frame = now
         previous_suspect = self.guard.suspect
@@ -690,6 +720,8 @@ class EnforcementService:
         was_blocked = self.block.active
         if self.weekly:
             self._reload_weekly_settings()
+            if connected and overlay_sound is not None:
+                self._set_overlay_sound(overlay_sound)
             self._update_requests(self.clock.at(self.epoch), now, request_minutes if connected else None)
             self._run_parent_actions(now)
         wall = self.clock.at(self.epoch)
@@ -910,6 +942,7 @@ class EnforcementService:
             reply["tray"] = {
                 "name": self.child_name[:32], "today": reading.weekday,
                 "request_status": self._request_restriction(),
+                "overlay_sound": self.overlay_sound, "sound_error": self.sound_error,
                 "remaining": reading.remaining, "used": reading.used, "allowance": allowance,
                 "curfew_in": reading.curfew_in, "network": phase, "paused": paused, "stopped": forced,
                 "restore_in": max(0, ceil(override - self.epoch)) if override else 0,

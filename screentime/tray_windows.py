@@ -11,7 +11,7 @@ import time
 from . import windows as win
 from .tray import CHILD_TITLE, COLORS
 from .tray_art import DARK_INK, LIGHT_INK, monitor_resource, rounded_dib
-from .tray_panel import BUTTONS, CHOICES, ICON_SIZE, CLOSE, REQUEST, SWITCH, caption, draw_button, draw_panel, placement
+from .tray_panel import BUTTONS, CHOICES, ICON_SIZE, CLOSE, REQUEST, SOUND, SWITCH, caption, draw_button, draw_panel, placement
 
 SHELL = c.WinDLL("shell32", use_last_error=True)
 CALLBACK = 0x8001  # WM_APP + 1
@@ -175,6 +175,7 @@ class ChildPopup:
         self.icons = {}
         self.view = feed.view
         self.visible = self.weekly = False
+        self.sound_state = self._sound_state()
         self.selection = None
         self.request_status = self.view.request_status
         self.keyboard_focus = False
@@ -222,6 +223,9 @@ class ChildPopup:
             data.version = 4
         return notify_icon(action, c.byref(data))
 
+    def _sound_state(self):
+        return self.view.overlay_sound, self.feed.saving_sound, self.view.sound_error
+
     def refresh(self, now):
         if self.visible and self.feed.locked:
             self.hide()
@@ -229,6 +233,11 @@ class ChildPopup:
             self.view = self.feed.view
             if self.visible:
                 win.invalidate(self.hwnd, None, False)
+        if self.sound_state != self._sound_state():
+            self.sound_state = self._sound_state()
+            if self.visible:
+                set_text(self.buttons[SOUND], caption(SOUND, self.weekly, None, "", *self.sound_state))
+                win.invalidate(self.buttons[SOUND], None, False)
         status = "Sending…" if self.feed.sending else self.view.request_status
         if status != self.request_status:
             self.request_status = status
@@ -275,7 +284,9 @@ class ChildPopup:
         for key, button in self.buttons.items():
             if key in CHOICES:
                 win.show_window(button, 5 if selection else 0)
-            set_text(button, caption(key, self.weekly, selection, self.request_status))
+            elif key == SOUND:
+                win.show_window(button, 0 if selection else 5)
+            set_text(button, caption(key, self.weekly, selection, self.request_status, *self.sound_state))
             win.invalidate(button, None, False)
         win.invalidate(self.hwnd, None, False)
 
@@ -320,6 +331,8 @@ class ChildPopup:
     def _click(self, key):
         if key == CLOSE:
             self.hide()
+        elif key == SOUND and self.visible and not self.selection:
+            self.feed.toggle_sound()
         elif key == SWITCH:
             if self.selection:
                 self._buttons(None)
@@ -365,7 +378,7 @@ class ChildPopup:
                     focused = self.keyboard_focus and bool(item.state & 16)
                     with _buffer(item.dc, item.area.right, item.area.bottom) as buffer:
                         draw_button(Painter(buffer, self.scale), param, self.weekly, item.state & 1, focused,
-                                    self.selection, self.request_status)
+                                    self.selection, self.request_status, *self.sound_state)
                     return 1
             if msg == win.WM_PAINT:
                 self._paint(hwnd)
@@ -392,7 +405,7 @@ class ChildPopup:
                     self.hide()
                     self._notify(NIM_SETFOCUS)
                     continue
-                keys = list(CHOICES) if self.selection else []
+                keys = list(CHOICES) if self.selection else [SOUND]
                 keys.append(SWITCH)
                 if not self.request_status:
                     keys.append(REQUEST)

@@ -54,6 +54,7 @@ def notify(notice, *, final=False):
 
 def _loop(channel, desktop, tray=None):
     overlay = Overlay(desktop)
+    overlay_sound = True
     sample_at = 0.0
     sent_at = None
     signals = None
@@ -78,6 +79,7 @@ def _loop(channel, desktop, tray=None):
         if sent_at is not None:
             packet = channel.read()
             if packet is not None:
+                overlay_sound = (packet.get("tray") or {}).get("overlay_sound", True) is not False
                 if tray is not None and packet.get("tray"):
                     tray.update(packet, now)
                 identity = packet.get("check_identity")
@@ -110,7 +112,8 @@ def _loop(channel, desktop, tray=None):
                         notice = replace(notice, detail=grace_detail(grace_deadline, now))
                     if overlay.show(notice, now, signals, state):
                         presented = notice.title
-                        notify(notice)
+                        if overlay_sound:
+                            notify(notice)
                 sent_at = None
             elif now - sent_at > 4:
                 raise TimeoutError("The Windows service did not respond.")
@@ -126,7 +129,8 @@ def _loop(channel, desktop, tray=None):
                     if desktop.show(notice, signals.window) is not False:
                         presented = notice.title
                         sign_out_detail = sign_out_reason, detail
-                        notify(notice, final=True)
+                        if overlay_sound:
+                            notify(notice, final=True)
                 else:
                     desktop.update_notice(notice)
                     sign_out_detail = sign_out_reason, detail
@@ -143,6 +147,9 @@ def _loop(channel, desktop, tray=None):
                 continue
             message = {"signals": asdict(signals), "closed": finished, "presented": presented, "checks": checks}
             if tray is not None:
+                sound = tray.take_sound_change()
+                if sound is not None:
+                    message["overlay_sound"] = sound
                 minutes = tray.take_request()
                 if minutes is not None and not desktop.locked:
                     message["request_minutes"] = minutes

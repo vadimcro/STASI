@@ -65,6 +65,8 @@ class Signals:
     gpu: float | None = None
     exempt: bool = False
     online: bool = True
+    controller_connected: bool = False
+    controller_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,7 @@ class Reading:
     gpu: float | None
     mode: str
     notice: Notice | None = None
+    controller_recent: bool = False
 
     def dashboard(self):
         data = asdict(self)
@@ -147,7 +150,8 @@ class Meter:
         used = self.usage.get(date, 0.0)
         key = recent(signals.keyboard_at, elapsed)
         mouse = recent(signals.mouse_at, elapsed)
-        has_input = key or mouse
+        controller = signals.controller_connected and recent(signals.controller_at, elapsed)
+        has_input = key or mouse or controller
         gpu_valid = signals.gpu is not None and isfinite(signals.gpu) and signals.gpu >= 0
         window_open = start <= second < end
         qualified = (
@@ -192,7 +196,7 @@ class Meter:
         return Reading(
             date, wall.weekday(), state, int(used), remaining, until_end,
             signals.foreground, key, mouse, round(signals.gpu, 2) if gpu_valid else None,
-            day.mode, notice,
+            day.mode, notice, controller_recent=controller,
         )
 
     def _notice(self, date, state, curfew, remaining, until_end, mode, advance_ready):

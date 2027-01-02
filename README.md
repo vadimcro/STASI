@@ -1,7 +1,6 @@
 # STASI
 
-**v0.15.2 · Stable · Windows x64 · 31 December 2026**
-
+**v0.16.0 · Stable · Windows x64 · 2 January 2027**
 
 <img width="1448" height="1086" alt="image" src="https://github.com/user-attachments/assets/1d2f965a-69ad-4803-910b-66c2c3f174c9" />
 
@@ -37,7 +36,7 @@ You don't need to delete or recreate the child's account. An administrator can c
 
 ### 3. Keep the setup files in the parent's private folder
 
-Stay signed in as the parent. Download [STASI-v0.15.2-win-x64.zip](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-win-x64.zip) to your own **Downloads** folder. Right-click the ZIP and choose **Extract All**. If you prepared the files on another computer, copy the **entire extracted STASI folder** into the parent's Downloads folder.
+Stay signed in as the parent. Download [STASI-v0.16.0-win-x64.zip](https://github.com/vadimcro/STASI/releases/download/v0.16.0/STASI-v0.16.0-win-x64.zip) to your own **Downloads** folder. Right-click the ZIP and choose **Extract All**. If you prepared the files on another computer, copy the **entire extracted STASI folder** into the parent's Downloads folder.
 
 Keep the ZIP and extracted folder out of shared folders and the child's account. Put away any USB drive you used. The Git source ZIP lacks the Windows components needed to run STASI.
 
@@ -59,9 +58,9 @@ Keep router passwords and Wi-Fi keys private.
 
 ## Get started
 
-**New in v0.15.2** — Children can ask for extra time from the Windows tray. Parents can [answer from the dashboard](#answering-an-extra-time-request) and hear a short chime when a request appears. See the [changelog](CHANGELOG.md) for all changes since the last download.
+**New in v0.16.0** — STASI now [counts controller-only play](#what-counts-as-active-time) when the game is using the GPU. Children can also turn **Overlay sounds** on or off from the Windows tray. Each PC remembers its own setting. [See all changes](CHANGELOG.md).
 
-[Download STASI for Windows x64](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-win-x64.zip) · [SHA-256 checksums](https://github.com/vadimcro/STASI/releases/download/v0.15.2/STASI-v0.15.2-SHA256SUMS.txt)
+[Download STASI for Windows x64](https://github.com/vadimcro/STASI/releases/download/v0.16.0/STASI-v0.16.0-win-x64.zip) · [SHA-256 checksums](https://github.com/vadimcro/STASI/releases/download/v0.16.0/STASI-v0.16.0-SHA256SUMS.txt)
 
 1. While signed in as the parent, open the extracted **STASI** folder and double-click **Open STASI Admin.cmd**.
 2. Select the child's standard account. Set **Weekly schedule**, then choose **Save** and **Back**.
@@ -83,6 +82,7 @@ Look for the monitor with a small clock next to the Windows clock. If it is hidd
 - **Hover** to see **SCREEN TIME**, the active balance, timer status and today's scheduled hours.
 - **Left-click** for the live balance, time used, adjusted allowance, Internet status and today's limits. The closing time still applies even if there are active minutes left.
 - **Right-click** or choose **Weekly schedule** to see all seven days. Today is highlighted. Changes made with Add or Subtract affect today's balance and leave the saved weekly plan intact.
+- **Overlay sounds** turns the child’s Windows notice sounds on or off. The switch appears in both the daily and weekly views. It defaults to On and saves the last successful choice on this PC, including across restarts. Visual warnings, sign-out timing and the parent dashboard chime stay the same.
 - **Request extra time** offers 5, 10, 15 or 30 minutes when the LAN dashboard is running. Choose **Send request** or **Cancel**. Asking leaves the timer and restrictions unchanged.
 - Press **Esc**, click **×** or click elsewhere to dismiss the popup. Looking at it does not consume active time.
 
@@ -100,9 +100,13 @@ One request can be pending per PC. After a decline, the child waits 15 minutes b
 
 ## What counts as active time
 
-STASI checks for keyboard **or** mouse activity within the past 30 seconds and GPU activity associated with the foreground process. It counts time between consecutive qualifying samples of the same window. The timer pauses when input goes idle, even if a game continues rendering. Spotify and VLC are exempt. Controller-only play is outside this meter.
+STASI counts active time when the foreground app is using the GPU and there has been keyboard, mouse or connected controller input in that window within the past 30 seconds. It counts each interval once, even if several devices are in use. A connected but idle controller does not keep the timer running. Spotify and VLC remain exempt.
 
-This measures a combination of input and rendering activity. A browser that draws through a separate GPU process may register less time than expected. Recent input in a browser can also count during video playback. **Diagnostics → Meter readings** shows how the PC classified recent samples.
+**Controller support.** STASI reads controllers that Windows exposes through XInput or its joystick interface (WinMM). It checks buttons, the directional pad, sticks and triggers where available. It filters small movements near rest. On some generic controllers, holding a secondary stick or trigger still may register only the initial movement. STASI records no button history.
+
+**Still seeing AFK while playing?** Open **Diagnostics → Meter readings** in the local Admin app and check the controller and foreground GPU readings together. See [controller checks and troubleshooting](docs/INSTALL.md#check-controller-activity-and-overlay-sounds).
+
+A browser that draws through a separate GPU process may register less time than expected. Recent input in a browser can also count during video playback.
 
 ## When time runs out
 
@@ -147,6 +151,6 @@ The dashboard shows **Signing out** while Windows confirms the session has ended
 
 ## Release and repository
 
-The [v0.15.2 release](https://github.com/vadimcro/STASI/releases/tag/v0.15.2) includes the Windows package, checksums, a source archive and a Git bundle. The existing service ID and data location are retained for upgrades. The repository includes developer tests and earlier diagnostics that are excluded from the Windows distribution.
+The [v0.16.0 release](https://github.com/vadimcro/STASI/releases/tag/v0.16.0) includes the Windows package, checksums, a source archive and a Git bundle. The existing service ID and data location are retained for upgrades. The repository includes developer tests and earlier diagnostics that are excluded from the Windows distribution.
 
 The tested target is Windows 10 Pro 22H2 x64. Standard Windows 10 Home and Pro support ended on 14 October 2025. Keep the host covered by security updates and restrict dashboard access to trusted devices on your home network. [Microsoft lifecycle information](https://learn.microsoft.com/en-us/lifecycle/products/windows-10-home-and-pro)
